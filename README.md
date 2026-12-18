@@ -26,6 +26,16 @@ bash kart optimize 5 --width 144 --seed 11
 
 若想继续探索更大范围，把宽度逐步提高到 448，或者换一个 seed。每次会打印最佳模型路径，实验过程保存在 `sprint/runs/`。已有成绩和 GitHub 上的文件不会被自动替换。记录的批次达到 96.700 秒时提前结束，该数值是对照用的本地目标。所有分段估算、路线搜索和验证均使用练习车，未经第三方榜单认证。
 
+### 比较弯道走线
+
+```bash
+bash kart optimize 3 --planner curve --width 330 --seed 141
+```
+
+`curve` 模式会估算车身到前方 34 米、72 米目标点的距离和速度方向，比较不同的转向、漂移和小喷时机。两个评分网络共同给路线打分。每组 12 个候选中有一个还参考上次最快的驾驶网络。你可以加 `--from-meter 6388` 只重跑最后几个弯，也可以直接从起点开始。首次试用可以把宽度调到 48，速度会快些。
+
+这套方法曾让两圈从 97.280 秒进步到 97.136 秒。按每帧水平速度积分估算，行驶路程从约 7044 米缩短到 7030 米。两次试跑也用了不同的前段路线和加速时机。命令会从当前模型继续搜索，不保证每次都有提升。
+
 ### 只优化后半程
 
 ```bash
@@ -52,6 +62,7 @@ bash kart sectors --workers 4 --width 160 --num 16 --elite 4 --seed 221
 
 | 文件 | 用途 |
 |---|---|
+| [checkpoints/pace.bin](checkpoints/pace.bin) 和 [pace-paired.bin](checkpoints/pace-paired.bin) | 搜索阶段用于评价候选路线的两个网络。实际驾驶无需加载它们 |
 | [checkpoints/ppo.pt](checkpoints/ppo.pt) | 继续 PPO 训练的默认起点，保留策略、价值网络、归一化统计和原优化器状态 |
 | [checkpoints/pulse.pt](checkpoints/pulse.pt) | 可以在一帧内松油再踩的驾驶策略，用本仓库的启动器运行 |
 | [checkpoints/pulse.fingering.json](checkpoints/pulse.fingering.json) | 同帧松油模型跑出来的标准指法，可在支持该格式的模拟器中回放 |

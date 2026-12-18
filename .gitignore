@@ -49,3 +49,5 @@
 !/checkpoints/pulse.actions.json
 !/checkpoints/pulse.fingering.json
 !/sprint/src/follow.cpp
+!/sprint/src/corner.hpp
+!/checkpoints/pace-paired.bin

@@ -461,7 +461,7 @@ def value_args(a, name, index, source):
         pressure,
         "runs/pace-reference",
     ]
-    if a.planner == "pulse":
+    if a.planner in ("pulse", "curve"):
         argv[0] = "./ordered"
         argv[9] = 12 if not index else rng.choice([10, 12, 14, 16])
         argv[10] = 3 if not index else rng.choice([2, 3, 3, 3])
@@ -491,6 +491,39 @@ def value_args(a, name, index, source):
             argv.extend(
                 [rng.choice([1, 2, 2, 3]), 1, round(rng.uniform(0.16, 1.12), 3)]
             )
+    if a.planner == "curve":
+        # The old and new time predictors are consulted in parallel. A single branch
+        # also has access to the previous driver, the remaining ones use base PPO.
+        if a.width > 1166:
+            raise ValueError("curve 模式同时展开 12 条分支，宽度上限为 1166")
+        argv[8] = 12
+        argv[10] = 3
+        if not index:
+            argv[20:22] = [0.90, 1.08]
+            argv[24:26] = [1.24, 0.49]
+            argv[28:33] = [0.70, 973, 2995, 4265, 6482]
+            argv[33:] = [2, 1, 0.51]
+            features = [0.51, 0.8798, 0.51, 0.68, 0.44]
+            student_mix = 0.82
+        else:
+            argv[33:] = [rng.choice([1, 2, 2, 3]), 1, round(rng.uniform(0.21, 0.8), 3)]
+            features = [
+                round(rng.uniform(0.25, 0.95), 3),
+                round(rng.uniform(0.878, 0.884), 4),
+                round(rng.uniform(0.22, 0.97), 3),
+                round(rng.uniform(0.24, 1.22), 3),
+                round(rng.uniform(0.1, 0.76), 3),
+            ]
+            student_mix = round(rng.uniform(0.25, 0.94), 3)
+        argv.extend(
+            [
+                *features,
+                DEST / "pace-paired.bin",
+                student_mix,
+                "runs/previous-driver.bin",
+                1,
+            ]
+        )
     return list(map(str, argv))
 
 
@@ -510,7 +543,9 @@ def focus_args(a, name, index, source):
     # Seven different activation distances, then change seed and proposal settings.
     shifts = [0, -34, 18, 30, -14, 10, 40]
     batch, slot = divmod(index, len(shifts))
-    windows = [973, 2980, 4312, 6466]
+    windows = (
+        [973, 2995, 4265, 6482] if a.planner == "curve" else [973, 2980, 4312, 6466]
+    )
     goal = next(
         (j for j, s in enumerate(windows) if s >= a.from_meter), len(windows) - 1
     )
@@ -519,7 +554,7 @@ def focus_args(a, name, index, source):
     args[1] = source
     args[5] = str(count)
     args[6] = str(a.seed + batch * 29)
-    if not batch:
+    if not batch and a.planner == "pulse":
         args[13] = "0.55"
     args[29:33] = list(map(str, windows))
     if len(args) > 34:
@@ -608,11 +643,17 @@ def search(a, w):
     if not 1 <= a.rounds <= 5000:
         raise ValueError("轮数应在 1 到 5000 之间")
     focus = getattr(a, "from_meter", 0)
-    if focus and (a.planner != "pulse" or not 1 <= focus <= 6900):
-        raise ValueError("指定位置优化仅支持 pulse 模式，起点需在 1 到 6900 米之间")
+    if focus and (a.planner not in ("pulse", "curve") or not 1 <= focus <= 6900):
+        raise ValueError(
+            "指定位置优化仅支持 pulse 和 curve 模式，起点需在 1 到 6900 米之间"
+        )
     prepare(w)
     repeat = 2 if a.planner == "hybrid" else 1
-    pulse = a.planner == "pulse"
+    pulse = a.planner in ("pulse", "curve")
+    if a.planner == "curve":
+        subprocess.run(
+            [PY, "src/export.py", PULSE, "runs/previous-driver.bin"], cwd=S, check=True
+        )
     record = verify_files()["pulse" if pulse else "fastest"]["seconds"]
     prefix = "runs/experiment-" + stamp()
     source = "runs/ordered-base" if pulse else "runs/incumbent"
@@ -785,7 +826,7 @@ def main():
         d.add_argument("--seed", type=int, default=11)
         d.add_argument(
             "--planner",
-            choices=["pulse", "value", "hybrid"],
+            choices=["pulse", "curve", "value", "hybrid"],
             default="pulse" if name == "optimize" else "value",
         )
         d.add_argument("--value", type=Path, default=DEST / "pace.bin")

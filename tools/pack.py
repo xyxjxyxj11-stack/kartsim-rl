@@ -111,6 +111,7 @@ REQUIRED = (
     "pulse.fingering.json",
     "scores.json",
     "pace.bin",
+    "pace-paired.bin",
     "value-reference.actions.json",
 )
 

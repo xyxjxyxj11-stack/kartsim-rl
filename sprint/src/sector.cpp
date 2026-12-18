@@ -104,6 +104,7 @@ struct EnergyWindows {
 } windows;
 // The settings below apply only to the offline planner. A protected branch
 // replays one complete guide from the grid and may seed alternatives at any tick.
+#include "corner.hpp"
 int refineKeys(N& b, int action, int k) {
     if (k == 0 && b.group) return guide.key(b.r.steps);
     b.group = 0;
@@ -222,10 +223,23 @@ int main(int argc,char**argv){
  bool keep=stride>0&&prefix=="-"&&argc>34&&atoi(argv[34]);
  double timing=argc>35?atof(argv[35]):.6;
  if(stride<0||stride>32)return 1;
+ // Optional steering controller, geometry cost, secondary ranker and previous policy.
+ if(argc>36)centerGain=atof(argv[36]);
+ if(argc>37)baseSlip=atof(argv[37]);
+ if(argc>38)railWeight=atof(argv[38]);
+ if(argc>39)inertiaWeight=atof(argv[39]);
+ if(argc>40)pairWeight=atof(argv[40]);
+ if(pairWeight && (argc<=41 || pairWeight<0 || pairWeight>1))return 1;
+ if(pairWeight)pairValue.read(argv[41]);
+ if(argc>42)studentWeight=atof(argv[42]);
+ if(studentWeight && (argc<=43 || studentWeight<0 || studentWeight>1))return 1;
+ if(studentWeight)student.load(argv[43]);
+ if(argc>44)useServo=atoi(argv[44])>0;
+
  if(argc>32)windows={atoi(argv[29]),atoi(argv[30]),atoi(argv[31]),atoi(argv[32])};
 #endif
  if(stopTick)stopAt=1.e9;
- if(steps<1||steps>32||width<0||width*branches>14000||branches<3||coarse<=0)abort();
+ if(steps<1||steps>32||width<0||branches<3||width>14000/branches||coarse<=0)abort();
  auto begin=chrono::steady_clock::now();
  vector<N> beam(1),pool(width*branches);loadPrefix(beam[0],prefix,count);
  if(width==0||beam[0].p.s>=stopAt||beam[0].r.outcome){publish(out,beam[0],beam[0].r.outcome==1);return 0;}
@@ -234,6 +248,7 @@ int main(int argc,char**argv){
  vector<Plan>plans(pool.size());
  int check=0;
 #ifdef KART_ORDERED
+ vector<float> val2(pairWeight?pool.size():0),obs2(studentWeight?width*82:0),pred2(studentWeight?width*13:0);
  vector<int> row(pool.size());
  iota(row.begin(), row.end(), 0);
  if(keep)beam[0].group=1;
@@ -259,6 +274,16 @@ int main(int argc,char**argv){
                    } else row[i]=row[i-k];
                }
                net.run(x.data(),rows,pred.data());
+               if(studentWeight>0){
+                  // Blend a prior driver into one branch only, leaving the PPO branch intact.
+                  int count=n/branches;
+                  for(int m=0;m<count;m++)student.norm(&obs2[m*82],pool[m*branches+1].r.obs);
+                  student.run(obs2.data(),count,pred2.data());
+                  for(int m=0;m<count;m++){
+                     int k=(row[m*branches+1])*13;
+                     for(int d=0;d<13;d++)pred[k+d]=interp(pred[k+d],pred2[m*13+d]*2.3,studentWeight);
+                  }
+               }
            }
        } else
 #endif
@@ -271,7 +296,10 @@ int main(int argc,char**argv){
 #ifdef KART_ORDERED
           int a=curveKit(b,plans[i],i%branches,j,&pred[row[i]*13]);
           a=windows.select(b,pickPulse(b,a,i%branches,startPulse,pulseRate),j);
-          if(stride)a=refineKeys(b,a,i%branches);
+          if(stride){
+              a=refineKeys(b,a,i%branches);
+              if(useServo)a=directed(b,a,i%branches);
+          }
 #else
           int a=kit(b,plans[i],i%branches,j,&pred[i*13]);
 #endif
@@ -285,6 +313,12 @@ int main(int argc,char**argv){
     }
     if(learned!=0){
        pace.predict(pool.data(),n,merit.data());
+       #ifdef KART_ORDERED
+       if(pairWeight){
+           pairValue.predict(pool.data(),n,val2.data());
+           for(int i=0;i<n;i++)merit[i]=interp(merit[i],val2[i],pairWeight);
+       }
+       #endif
        for(int i=0;i<n;i++){
            auto&b=pool[i];if(b.r.outcome||b.score<-1e7)continue;
            auto&p=b.p;double gate=clamp(min(beam[0].p.s/75.,(endS-beam[0].p.s)/150.),0.,1.);
@@ -303,6 +337,8 @@ int main(int argc,char**argv){
           extra+=gate*turnK*(max(0.,rem)/155.*(b.p.v-70.)-.006*sq(b.p.d)-.21*b.p.d);
         }
         if(stride)extra+=miniPotential(b,timing,rem);
+        if(stride && centerGain)extra+=closeScore(b)*clamp(rem/135.,0.,1.);
+        if(railWeight)extra+=lookahead(b);
         b.score+=extra;b.neural+=extra;b.physical+=extra;
         if(b.hits>0){b.score-=4.;b.neural-=4.;b.physical-=4.;}
     }
