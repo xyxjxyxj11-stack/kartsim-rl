@@ -4,14 +4,14 @@
 
 ## 换电脑继续
 
-建议在 macOS 或 Linux 终端运行。Windows 请用 WSL2 的 Ubuntu 终端，在 Linux 主目录里存项目。需要 Git、uv、C++17 编译器。macOS 用 Xcode Command Line Tools。Ubuntu 用 `sudo apt update && sudo apt install -y git build-essential libopenblas-dev`。还未安装 uv 时可按 [uv 安装说明](https://docs.astral.sh/uv/getting-started/installation/) 操作。装好 GitHub CLI 后用有此私有仓库权限的账号登录。
+已在 Apple 芯片的 Mac 上验证安装与续训。也可尝试 Linux 或 Windows 的 WSL2 Ubuntu，项目放在 Linux 主目录，这两种系统尚未实机测试。需要 Git、uv、C++17 编译器。macOS 用 Xcode Command Line Tools。Ubuntu 用 `sudo apt update && sudo apt install -y git build-essential libopenblas-dev`。还未安装 uv 时可按 [uv 安装说明](https://docs.astral.sh/uv/getting-started/installation/) 操作。装好 GitHub CLI 后用有此私有仓库权限的账号登录。
 
 ```bash
 gh auth login
 gh repo clone xyxjxyxj11-stack/kartsim-rl
 cd kartsim-rl
 bash kart setup
-bash kart train 60
+bash kart race
 ```
 
 已有可用的 GitHub 凭据时，可以直接用 `git clone https://github.com/xyxjxyxj11-stack/kartsim-rl.git`。安装命令会拉取固定版本的训练环境和资源、构建原生引擎，然后用两个引擎核验检查点。首次安装需要网络和可用的上游下载地址。后面进入目录运行 `bash kart train 60` 即可再练约一小时。
@@ -33,12 +33,20 @@ bash kart optimize 5 --width 144 --seed 11
 | 文件 | 用途 |
 |---|---|
 | [checkpoints/ppo.pt](checkpoints/ppo.pt) | 继续 PPO 训练的默认起点，保留策略、价值网络、归一化统计和原优化器状态 |
-| [checkpoints/fastest.pt](checkpoints/fastest.pt) | 路线搜索后用模仿学习训练的最快策略，可独立从起点驾驶 |
+| [checkpoints/pulse.pt](checkpoints/pulse.pt) | 可以在一帧内松油再踩的驾驶策略，用本仓库的启动器运行 |
+| [checkpoints/pulse.fingering.json](checkpoints/pulse.fingering.json) | 同帧松油模型跑出来的标准指法，可在支持该格式的模拟器中回放 |
+| [checkpoints/fastest.pt](checkpoints/fastest.pt) | 使用原版 kartsim-gym 动作编码的最快策略，保留给仅支持原版输入的工具 |
 | [checkpoints/base.pt](checkpoints/base.pt) | 最初通宵训练的 100.192 秒 PPO，供搜索和对照用 |
 | [checkpoints/scores.json](checkpoints/scores.json) | 各模型在训练计时下的实测秒数和控制间隔 |
-| [checkpoints/fastest.actions.json](checkpoints/fastest.actions.json) | 最快模型的离散决策，用于检查复现是否逐步一致 |
+| [checkpoints/fastest.actions.json](checkpoints/fastest.actions.json) 和 [pulse.actions.json](checkpoints/pulse.actions.json) | 分别保存两种动作编码的决策序列，用于检查复现是否逐步一致 |
 
-`bash kart verify` 会先核验 SHA-256，再让三个网络分别在 C++ 和 JS 中从头比赛。最快策略只看每步的 82 个状态输入。检查程序在赛后比对动作，模型驾驶时不会读取动作文件。两层 256 单元的 Tanh 网络在这条赛道固定起点做过针对性训练，成绩不代表其他赛道、随机出生点或线上排行。
+`bash kart verify` 会先核验 SHA-256，再让四个网络分别在 C++ 和 JS 中从头比赛。驾驶策略只看每步的 82 个状态输入。检查程序在赛后比对动作，模型驾驶时不会读取动作文件。两层 256 单元的 Tanh 网络在这条赛道固定起点做过针对性训练，成绩不代表其他赛道、随机出生点或线上排行。
+
+### 同帧松油再踩
+
+[KartSim 指法标准](https://github.com/kbl13350/KartSim/blob/6c631c8ca1c8ad5986823602b1b5da181052a9e4/FINGERING_STANDARD.md) 允许同一个键在一帧内先松开再按下。原版动作只管帧末按住哪些键。同帧松油模型在已按住油门时把油门组的第 0 项解释为松开并立刻按下，仍然每 16 毫秒只前进一个物理步。因此请用 `bash kart race checkpoints/pulse.pt` 运行它。普通 PPO 训练器会按旧规则解释这个动作，继续 PPO 训练请使用 `ppo.pt`。
+
+验证时先在两个引擎中独立运行网络，再将氮气双喷和松油再踩都写成明确按键。关闭自动双喷后，只靠这些按键从头重放，检查事件总数和实际完赛时间。模型及回放都未改动车辆参数、物理引擎和赛道。
 
 ## 网络如何决定按什么键
 
@@ -72,7 +80,9 @@ bash kart search --width 448 --seed 24
 bash kart optimize 5 --width 658 --seed 31
 ```
 
-首次搜索会在本地编译并提取赛车线。宽度越大通常越慢，换一个 seed 可以探索不同路径。候选模型在 `sprint/runs/candidate-*.pt`。每次运行会打印完整文件名。即使新模型没跑快，也不会覆盖已有模型。
+首次搜索会在本地编译并提取赛车线。宽度越大通常越慢，换一个 seed 可以探索不同路径。候选模型在 `sprint/runs/experiment-*.pt`。每次运行会打印完整文件名。即使新模型没跑快，也不会覆盖已有模型。
+
+`optimize` 默认使用同帧松油模型，指定 `--planner value` 切回原版动作编码。`search` 默认试跑原版动作，可用 `bash kart search --planner pulse --width 144 --seed 21` 单独训练一个同帧松油候选模型。每套动作规则分别保留最佳成绩。`race` 和 `export` 不加文件名时会选两者中计时更快的模型。
 
 ### 再训练路线评估网络
 

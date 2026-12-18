@@ -79,7 +79,7 @@ def check(path, repeat, expected=None, ksv=False):
     )
 
 
-def distill(src, repeat, dst, iters=7200, lr=0.005, seed=0):
+def distill(src, repeat, dst, iters=7200, lr=0.005, seed=0, validate=check):
     t = time.monotonic()
     torch.manual_seed(seed)
     model, c = ppo.load(initial)
@@ -161,7 +161,7 @@ def distill(src, repeat, dst, iters=7200, lr=0.005, seed=0):
     tmp = dst.with_suffix(".tmp")
     torch.save(payload, tmp)
     tmp.replace(dst)
-    check(dst, repeat, a)
+    validate(dst, repeat, a)
 
 
 if __name__ == "__main__":

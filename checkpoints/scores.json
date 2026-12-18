@@ -13,5 +13,12 @@
     "seconds": 98.16,
     "repeat": 1,
     "method": "distilled"
+  },
+  "pulse": {
+    "seconds": 98.016,
+    "repeat": 1,
+    "method": "pulse",
+    "events": 3490,
+    "wall_ticks": 0
   }
 }

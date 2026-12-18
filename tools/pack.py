@@ -70,7 +70,7 @@ def portable(src, dst, *, method):
     }
     if "optim" in c and method != "base":
         p["optim"] = c["optim"]
-    if method == "distilled":
+    if method in ("distilled", "pulse"):
         p["args"] = {
             k: args[k]
             for k in (
@@ -86,7 +86,7 @@ def portable(src, dst, *, method):
         p["kartsim_gym"].update(
             {
                 k: plain(c["kartsim_gym"][k])
-                for k in ["margin", "sha256"]
+                for k in ["margin", "sha256", "input_protocol"]
                 if k in c["kartsim_gym"]
             }
         )
@@ -106,6 +106,9 @@ REQUIRED = (
     "ppo.pt",
     "fastest.pt",
     "fastest.actions.json",
+    "pulse.pt",
+    "pulse.actions.json",
+    "pulse.fingering.json",
     "scores.json",
     "pace.bin",
     "value-reference.actions.json",

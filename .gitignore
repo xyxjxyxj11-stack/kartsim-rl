@@ -38,3 +38,13 @@
 !/sprint/src/dataset.cpp
 !/sprint/src/learn_value.py
 !/sprint/src/relay.py
+!/sprint/src/curves.hpp
+!/sprint/src/ordered.cpp
+!/sprint/src/pulse.hpp
+!/sprint/src/pulse_fit.py
+!/sprint/src/pulse_driver.ts
+!/sprint/src/edgeproof.cpp
+!/sprint/src/edge_eval.py
+!/checkpoints/pulse.pt
+!/checkpoints/pulse.actions.json
+!/checkpoints/pulse.fingering.json

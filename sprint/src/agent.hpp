@@ -63,6 +63,11 @@ void init(N&b){
  RlOptions o;o.repeat=rep;o.maxSteps=16000;o.officialProb=1;o.rng=&rng;o.finishDriftGuard=false;
  b.r.attach(sc,o);b.r.env.dualBoost=DualBoost::Assist;b.r.reset(1); b.p.measure(b.r.env,0);
 }
+#ifdef KART_ORDERED
+#include "pulse.hpp"
+#else
+inline void simulateKey(RlEnv&r,int a,int*done){r.step(a,done);}
+#endif
 void save(string file,const N&b){
  vector<int>a;
  for(int h=b.h;h>=0;h=hist[h].h){auto&f=hist[h];for(int j=f.n-1;j>=0;j--)a.push_back(f.keys[j]);}
@@ -70,7 +75,7 @@ void save(string file,const N&b){
  ofstream out(file+".tmp");ofstream tr(file+".dat");ofstream ob(file+".obs",ios::binary);
  int done=0;
  for(int x:a){
-   if(done)abort();ob.write((char*)z.r.obs,82*4);z.r.step(x,&done);
+   if(done)abort();ob.write((char*)z.r.obs,82*4);simulateKey(z.r,x,&done);
    out<<x<<"\n";row(tr,z.r.env,x);
  }
  if(z.r.raceMs!=b.r.raceMs||z.r.env.v.state.x!=b.r.env.v.state.x)abort();

@@ -85,6 +85,9 @@ int kit(N&b,Plan&plan,int k,int j,float*lg){
  return encodeAction(c);
 }
 
+#ifdef KART_ORDERED
+#include "curves.hpp"
+#endif
 Seq sequence(const N&b){
  Seq a;
  for(int h=b.h;h>=0;h=hist[h].h){auto&f=hist[h];for(int j=f.n-1;j>=0;j--)a.push_back(f.keys[j]);}
@@ -93,7 +96,7 @@ Seq sequence(const N&b){
 void advance(N&b,int x){
  int done=0;
  if(b.r.outcome)abort();
- b.r.step(x,&done);b.p.measure(b.r.env,b.p.s+.016*b.p.v);
+ simulateKey(b.r,x,&done);b.p.measure(b.r.env,b.p.s+.016*b.p.v);
  b.hits+=b.r.obs[15];
 }
 void loadPrefix(N&b,const string&file,int count=-1){
@@ -152,6 +155,13 @@ int main(int argc,char**argv){
  if(argc>19&&string(argv[19])!="-"){hasModel=true;pace.read(argv[19]);benchmark(argc>22?argv[22]:"runs/pace-reference");}
  int stopTick=argc>23?atoi(argv[23]):0;
  if(learned&&!hasModel)return 1;
+#ifdef KART_ORDERED
+ if(argc>24)reserveK=atof(argv[24]);
+ if(argc>25)limitK=atof(argv[25]);
+ if(argc>26)turnK=atof(argv[26]);
+ int startPulse=argc>27?atoi(argv[27]):1;
+ double pulseRate=argc>28?atof(argv[28]):.85;
+#endif
  if(stopTick)stopAt=1.e9;
  if(steps<1||steps>32||width<0||width*branches>14000||branches<3||coarse<=0)abort();
  auto begin=chrono::steady_clock::now();
@@ -174,8 +184,13 @@ int main(int argc,char**argv){
        }
        for(int i=0;i<n;i++){
           N&b=pool[i];if(b.r.outcome)continue;
+#ifdef KART_ORDERED
+          int a=curveKit(b,plans[i],i%branches,j,&pred[i*13]);
+          a=pickPulse(b,a,i%branches,startPulse,pulseRate);
+#else
           int a=kit(b,plans[i],i%branches,j,&pred[i*13]);
-          int done=0;b.keys[b.used++]=a;b.r.step(a,&done);b.hits+=b.r.obs[15];
+#endif
+          int done=0;b.keys[b.used++]=a;simulateKey(b.r,a,&done);b.hits+=b.r.obs[15];
        }
     }
     for(int i=0;i<n;i++)net.norm(&x[i*82],pool[i].r.obs);
@@ -192,6 +207,20 @@ int main(int argc,char**argv){
            b.score=interp(b.score,md,learned*gate);
        }
     }
+#ifdef KART_ORDERED
+    for(int i=0;i<n;i++){
+        auto&b=pool[i];
+        if(b.r.outcome||b.score<-1e7)continue;
+        double extra=straightBudget(b)*reserveK+tight(b)*limitK;
+        double rem=endS-b.p.s;
+        if(rem<125){
+          double gate=clamp((125.-rem)/80.,0.,1.);
+          extra+=gate*turnK*(max(0.,rem)/155.*(b.p.v-70.)-.006*sq(b.p.d)-.21*b.p.d);
+        }
+        b.score+=extra;b.neural+=extra;b.physical+=extra;
+        if(b.hits>0){b.score-=4.;b.neural-=4.;b.physical-=4.;}
+    }
+#endif
     vector<int>idx(n);iota(idx.begin(),idx.end(),0);beam.clear();unordered_set<uint64_t> seen;
     double shift=uniform();
     auto take=[&](auto fn,int to){

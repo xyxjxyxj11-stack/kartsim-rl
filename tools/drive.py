@@ -36,6 +36,88 @@ PY = sys.executable
 FAST = DEST / "fastest.pt"
 PPO = DEST / "ppo.pt"
 BASE = DEST / "base.pt"
+PULSE = DEST / "pulse.pt"
+PROTOCOL = "kart-throttle-pulse-v1"
+
+
+def pulse_model(path):
+    meta = torch.load(path, map_location="cpu", weights_only=False)
+    protocol = meta.get("kartsim_gym", {}).get("input_protocol")
+    if protocol and (protocol != PROTOCOL or check_config(meta) != 1):
+        raise ValueError("指法编码或控制频率不符")
+    return protocol == PROTOCOL
+
+
+def pulse_race(path, ws, dest, expected=None):
+    sys.path.insert(0, str(S / "src"))
+    try:
+        from edge_eval import evaluate
+    finally:
+        sys.path.pop(0)
+    if not pulse_model(path):
+        raise ValueError("该文件没有同帧松油标记")
+    info, actions = evaluate(path, dest, expected, workspace=ws)
+    meta = torch.load(path, map_location="cpu", weights_only=True)
+    if info["seconds"] != meta["state"]["best"]:
+        raise ValueError("网络实测与存档成绩不符")
+    return info, actions
+
+
+def update_pulse(path, ws, initial=False):
+    scores = (
+        json.loads((DEST / "scores.json").read_text()) if initial else verify_files()
+    )
+    with tempfile.TemporaryDirectory(dir=DEST) as folder:
+        tmp = Path(folder)
+        dst = tmp / "pulse.pt"
+        portable(path, dst, method="pulse")
+        info, actions = pulse_race(dst, ws, tmp / "pulse.fingering.json")
+        seconds = info["seconds"]
+        if "pulse" in scores and seconds >= scores["pulse"]["seconds"]:
+            print("未超过同帧松油模型，保留原文件")
+            return
+        scores["pulse"] = {
+            "seconds": seconds,
+            "repeat": 1,
+            "method": "pulse",
+            "events": info["events"],
+            "wall_ticks": info["wall_ticks"],
+        }
+        seq = {
+            "input_protocol": PROTOCOL,
+            "track": TRACK,
+            "kart": 0,
+            "laps": 2,
+            "repeat": 1,
+            "actions": actions,
+        }
+        (tmp / "pulse.actions.json").write_text(json.dumps(seq, indent=1) + "\n")
+        (tmp / "scores.json").write_text(json.dumps(scores, indent=2) + "\n")
+        for f in tmp.iterdir():
+            f.replace(DEST / f.name)
+        manifest()
+        print(f"本机同帧松油模型更新为 {seconds:.3f} s")
+
+
+def verify_pulse(ws, scores):
+    prepare(ws, proof_only=True)
+    seq = json.loads((DEST / "pulse.actions.json").read_text())
+    if not (
+        seq["track"] == TRACK
+        and seq["input_protocol"] == PROTOCOL
+        and seq["kart"] == 0
+        and seq["repeat"] == 1
+        and seq["laps"] == 2
+    ):
+        raise ValueError("同帧松油参考指法不符")
+    with tempfile.TemporaryDirectory(dir=S / "runs") as folder:
+        dest = Path(folder) / "verified.json"
+        info, _ = pulse_race(PULSE, ws, dest, seq["actions"])
+        if (
+            info["seconds"] != scores["pulse"]["seconds"]
+            or dest.read_bytes() != (DEST / "pulse.fingering.json").read_bytes()
+        ):
+            raise ValueError("指法与原记录不符")
 
 
 def stamp():
@@ -83,6 +165,7 @@ def verify(ws):
                 raise ValueError("指法与赛道或车辆不匹配")
             a = seq["actions"]
         timed(p, ws, scores[p.stem]["seconds"], a)
+    verify_pulse(ws, scores)
     print("通过。原装练习车 V1，国服标准，个人两圈，计时精度 16 ms。")
 
 
@@ -163,6 +246,10 @@ def train(a):
     ):
         raise ValueError("请检查训练分钟数、进程和线程数")
     model = a.init.resolve()
+    if pulse_model(model):
+        raise ValueError(
+            "同帧松油策略使用 bash kart optimize，常规 PPO 使用 bash kart train 60"
+        )
     w = load_env()
     _, c = ppo.load(model)
     repeat = check_config(c)
@@ -231,7 +318,7 @@ def export(ws, path):
     print(out)
 
 
-def prepare(w):
+def prepare(w, proof_only=False):
     # Build the local scene via KartSim's own exporter. No game resource in git.
     sim = S / "sim"
     runs = S / "runs"
@@ -244,9 +331,14 @@ def prepare(w):
     if not (sim / "0.kns").exists() or digest(Path(cmd[1])) != digest(sim / "0.kns"):
         shutil.copyfile(cmd[1], sim / "0.kns")
     src = S / "src"
+    targets = (
+        ["edgeproof"]
+        if proof_only
+        else ["edgeproof", "trace", "hybrid", "sector", "dataset", "ordered"]
+    )
     build = [
         n
-        for n in ("trace", "hybrid", "sector", "dataset")
+        for n in targets
         if not (S / n).exists()
         or max(
             p.stat().st_mtime
@@ -254,6 +346,7 @@ def prepare(w):
                 *src.glob("*.hpp"),
                 src / (n + ".cpp"),
                 src / "hybrid.cpp",
+                src / "sector.cpp",
                 S / "build.sh",
             ]
         )
@@ -261,7 +354,28 @@ def prepare(w):
     ]
     if build:
         subprocess.run(["bash", "build.sh", *build], cwd=S, check=True)
+    if proof_only:
+        return
     subprocess.run([PY, "src/export.py", BASE, "runs/orig.bin"], cwd=S, check=True)
+    pulse = json.loads((DEST / "pulse.actions.json").read_text())
+    if (
+        pulse["input_protocol"] != PROTOCOL
+        or pulse["kart"] != 0
+        or pulse["track"] != TRACK
+    ):
+        raise ValueError("同帧松油检查点不符")
+    (runs / "ordered-base").write_text("".join(f"{key}\n" for key in pulse["actions"]))
+    subprocess.run(
+        [
+            "./edgeproof",
+            "actions",
+            "runs/ordered-base",
+            "runs/ordered-base.keys",
+            "runs/ordered-base.dat",
+        ],
+        cwd=S,
+        check=True,
+    )
 
     def trace_to(name, seq, mode="ppo"):
         (runs / name).write_text("".join(f"{a}\n" for a in seq))
@@ -344,6 +458,17 @@ def value_args(a, name, index, source):
         pressure,
         "runs/pace-reference",
     ]
+    if a.planner == "pulse":
+        argv[0] = "./ordered"
+        argv[9] = 14 if not index else rng.choice([10, 12, 14, 16])
+        argv[10] = 3 if not index else rng.choice([2, 3, 3, 3])
+        if not index:
+            argv[11:19] = [3.65, 0.95, 0.70, 0.76, 0.42, 0.44, 0.71, 0.15]
+            argv[20:22] = [0.92, 1.04]
+        reserve = 1.12 if not index else round(rng.uniform(0.40, 1.65), 3)
+        slip = 0.83 if not index else round(rng.uniform(0.16, 1.25), 3)
+        frequency = 0.64 if not index else round(rng.uniform(0.25, 1.22), 3)
+        argv.extend([0, reserve, slip, 0.14, 1, frequency])
     return list(map(str, argv))
 
 
@@ -381,9 +506,14 @@ def fit_value(a, w):
     print("新网络已保存，试跑命令为 bash kart search --value sprint/" + name + ".bin")
 
 
-def fit_driver(name, repeat):
+def fit_driver(name, repeat, pulse=False):
+    command = (
+        [PY, "-u", "src/pulse_fit.py", name, name + ".pt"]
+        if pulse
+        else [PY, "-u", "src/distill.py", name, str(repeat), name + ".pt", "12000"]
+    )
     guarded(
-        [PY, "-u", "src/distill.py", name, str(repeat), name + ".pt", "12000"],
+        command,
         S,
         S / (name + ".fit-memory"),
     )
@@ -398,9 +528,10 @@ def search(a, w):
         raise ValueError("轮数应在 1 到 5000 之间")
     prepare(w)
     repeat = 2 if a.planner == "hybrid" else 1
-    record = verify_files()["fastest"]["seconds"]
+    pulse = a.planner == "pulse"
+    record = verify_files()["pulse" if pulse else "fastest"]["seconds"]
     prefix = "runs/experiment-" + stamp()
-    source = "runs/incumbent"
+    source = "runs/ordered-base" if pulse else "runs/incumbent"
     best_name = None
     for i in range(a.rounds):
         name = prefix + f"-{i + 1:03d}"
@@ -437,7 +568,7 @@ def search(a, w):
         }
         print(f"本轮搜索 {seconds:.3f} s，原纪录 {record:.3f} s")
         if a.task == "search" or seconds < record - 0.00001:
-            fit_driver(name, repeat)
+            fit_driver(name, repeat, pulse)
             row["verified"] = True
             if seconds < record - 0.00001:
                 record = seconds
@@ -450,7 +581,7 @@ def search(a, w):
             print(f"已满足本次设定的计时目标 {a.target:.3f} s")
             break
     if a.task == "optimize":
-        path = (S / (best_name + ".pt")) if best_name else FAST
+        path = (S / (best_name + ".pt")) if best_name else (PULSE if pulse else FAST)
         print(f"本次最佳 {record:.3f} s，模型位于 {path}")
 
 
@@ -461,7 +592,10 @@ def main():
         sub.add_parser(verb)
     for verb in ["race", "export", "promote"]:
         d = sub.add_parser(verb)
-        d.add_argument("model", type=Path, nargs="?", default=FAST)
+        if verb == "promote":
+            d.add_argument("model", type=Path)
+        else:
+            d.add_argument("model", type=Path, nargs="?")
         if verb == "promote":
             d.add_argument("--as-ppo", action="store_true")
     d = sub.add_parser("train")
@@ -482,7 +616,11 @@ def main():
             d.set_defaults(rounds=1)
         d.add_argument("--width", type=int, default=144)
         d.add_argument("--seed", type=int, default=11)
-        d.add_argument("--planner", choices=["value", "hybrid"], default="value")
+        d.add_argument(
+            "--planner",
+            choices=["pulse", "value", "hybrid"],
+            default="pulse" if name == "optimize" else "value",
+        )
         d.add_argument("--value", type=Path, default=DEST / "pace.bin")
     d = sub.add_parser("fit-value")
     d.add_argument("--seed", type=int, default=81)
@@ -490,7 +628,11 @@ def main():
     d.add_argument("--epochs", type=int, default=72)
     a = p.parse_args()
     torch.set_num_threads(2)
-    verify_files()
+    scores = verify_files()
+    if a.task in ("race", "export") and a.model is None:
+        a.model = (
+            PULSE if scores["pulse"]["seconds"] < scores["fastest"]["seconds"] else FAST
+        )
     if a.task == "train":
         train(a)
         return
@@ -503,6 +645,21 @@ def main():
         fit_value(a, w)
     if a.task in ("search", "optimize"):
         search(a, w)
+    if a.task in ("race", "export", "promote") and pulse_model(a.model):
+        if a.task == "promote" and a.as_ppo:
+            raise ValueError("同帧松油模型不能覆盖 PPO 检查点")
+        prepare(w, proof_only=True)
+        if a.task == "promote":
+            update_pulse(a.model, w)
+        elif a.task == "export":
+            dest = ROOT / "runs" / ("pulse-" + stamp() + ".json")
+            dest.parent.mkdir(exist_ok=True)
+            pulse_race(a.model, w, dest)
+            print(dest)
+        else:
+            with tempfile.TemporaryDirectory(dir=S / "runs") as folder:
+                pulse_race(a.model, w, Path(folder) / "race.json")
+        return
     if a.task == "export":
         export(w, a.model)
     if a.task == "race":
