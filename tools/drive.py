@@ -318,7 +318,7 @@ def export(ws, path):
     print(out)
 
 
-def prepare(w, proof_only=False, *, follow=False):
+def prepare(w, proof_only=False, *, follow=False, finish=False):
     # Build the local scene via KartSim's own exporter. No game resource in git.
     sim = S / "sim"
     runs = S / "runs"
@@ -338,6 +338,8 @@ def prepare(w, proof_only=False, *, follow=False):
     )
     if follow:
         targets.append("follow")
+    if finish:
+        targets.append("finish")
     build = [
         n
         for n in targets
@@ -647,7 +649,12 @@ def search(a, w):
         raise ValueError(
             "指定位置优化仅支持 pulse 和 curve 模式，起点需在 1 到 6900 米之间"
         )
-    prepare(w)
+    polish = getattr(a, "polish", 0)
+    if polish and (a.planner not in ("pulse", "curve") or not 1 <= polish <= 1000000):
+        raise ValueError(
+            "冲线微调仅支持 pulse 和 curve 模式，试验次数可设为 1 到 1000000"
+        )
+    prepare(w, finish=bool(polish))
     repeat = 2 if a.planner == "hybrid" else 1
     pulse = a.planner in ("pulse", "curve")
     if a.planner == "curve":
@@ -687,14 +694,39 @@ def search(a, w):
             args = value_args(a, name, i, source)
         print(f"第 {i + 1}/{a.rounds} 轮", " ".join(args))
         guarded(args, S, S / (name + ".memory"))
-        line = (S / (name + ".dat")).read_text().splitlines()[-1]
-        seconds = float(line.split()[0]) * 0.001
+
+        def measured(stem):
+            line = (S / (stem + ".dat")).read_text().splitlines()[-1]
+            return float(line.split()[0]) * 0.001
+
+        seconds = measured(name)
+        seed_result = seconds
+        extra = None
+        if polish:
+            refined = name + "-finish"
+            # Keep this random stream separate from the route planner.
+            extra = [
+                "./finish",
+                name,
+                refined,
+                "394",
+                str(polish),
+                str(a.seed + 142 + i),
+                "0.033",
+            ]
+            print(f"冲线微调前 {seconds:.3f} s，最多试 {polish} 组按键")
+            guarded(extra, S, S / (refined + ".memory"))
+            if (S / (refined + ".dat")).exists() and measured(refined) < seconds:
+                name = refined
+                seconds = measured(name)
         row = {
             "run": name,
             "seconds": round(seconds, 3),
             "args": args,
             "verified": False,
         }
+        if extra:
+            row.update(polish=extra, before_polish=round(seed_result, 3))
         print(f"本轮搜索 {seconds:.3f} s，原纪录 {record:.3f} s")
         if a.task == "search" or seconds < record - 0.00001:
             fit_driver(name, repeat, pulse)
@@ -814,6 +846,12 @@ def main():
         if name == "optimize":
             d.add_argument("rounds", type=int, nargs="?", default=5)
             d.add_argument("--target", type=float, default=96.7)
+            d.add_argument(
+                "--polish",
+                type=int,
+                default=0,
+                help="每轮搜索后，在冲线前的 394 帧内尝试指定次数的微调",
+            )
             d.add_argument(
                 "--from-meter",
                 type=int,
