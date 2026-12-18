@@ -446,32 +446,84 @@ Scores evaluate(N& b, const Options& o, const Reference& ref) {
             interp(raw, gain - .94 * error, fade), gain - .09 * error * remaining};
 }
 
-Scores expand(N& b, const Options& o, const Reference& ref, int branch, int length) {
-    b.used = 0;
-    int offset = o.ahead;
-    const bool aligned = o.energy ? b.r.steps - o.cut >= 16 : b.r.steps - o.cut > 32;
-    if (o.alpha && aligned) offset += offsetFor(b.prev, o.alpha);
-    const auto m = plan(branch, length, offset);
-    auto& e = b.r.env;
-    for (int j = 0; j < length; ++j) {
-        int key = steer(b, ref.at(int(b.r.steps) + m.offset), m, branch, j);
+// Siblings often hold identical keys for several ticks. Share only exact
+// per-tick action prefixes from a single parent. A cut, clock, score, or
+// position by itself is never sufficient to reuse a simulated state.
+class BranchCache {
+    struct Entry {
+        N node;
+        int key = -1, child = -1, sibling = -1;
+        bool terminal = false;
+        double value = rejected;
+    };
+    static constexpr int batch = 32;
+    vector<Entry> states;
+    int last = 0;
+
+    int advanceKey(int parent, int key) {
+        auto& from = states[parent];
+        for (int i = from.child; i >= 0; i = states[i].sibling)
+            if (states[i].key == key) return i;
+        const int index = ++last;
+        auto& step = states.at(index);
+        step.key = key;
+        step.sibling = from.child;
+        from.child = index;
+        step.child = -1;
+        step.terminal = false;
+        auto& b = step.node;
+        b = from.node;
+        auto& e = b.r.env;
         int section = e.track.route.section;
         auto result = drive(e, key);
         ++b.r.steps;
         b.keys[b.used++] = key;
-        if (result.wall || e.rescues) return allScores(rejected);
-        if (result.done == Done::Finished) {
-            b.r.outcome = Outcome::finished;
-            b.r.raceMs = result.raceMs;
-            return allScores(1.e6 - result.raceMs + finishTie(e, section));
+        if (result.wall || e.rescues || result.done != Done::Running) {
+            step.terminal = true;
+            step.value = rejected;
+            if (!result.wall && !e.rescues && result.done == Done::Finished) {
+                b.r.outcome = Outcome::finished;
+                b.r.raceMs = result.raceMs;
+                step.value = 1.e6 - result.raceMs + finishTie(e, section);
+            }
         }
-        if (result.done != Done::Running) return allScores(rejected);
+        return index;
     }
-    const auto result = o.energy ? evaluateEnergy(b, o, ref) : evaluate(b, o, ref);
-    for (double score : result)
-        if (!isfinite(score)) throw invalid_argument("non-finite search score");
-    return result;
-}
+
+public:
+    explicit BranchCache(const Options& o)
+        : states(1 + min(batch, o.branches) * o.stride) {}
+
+    Scores expand(const N& root, N& output, const Options& o, const Reference& ref,
+                  int branch, int length) {
+        // Branches are visited in order. Bound storage even for unusually
+        // large user-specified branch counts.
+        if (branch % batch == 0) {
+            last = 0;
+            states[0].node = root;
+            states[0].node.used = 0;
+            states[0].child = -1;
+        }
+        int offset = o.ahead;
+        const bool aligned = o.energy ? root.r.steps - o.cut >= 16 : root.r.steps - o.cut > 32;
+        if (o.alpha && aligned) offset += offsetFor(root.prev, o.alpha);
+        // Preserve random draws, tie order and the full scoring population.
+        const auto m = plan(branch, length, offset);
+        int index = 0;
+        for (int j = 0; j < length; ++j) {
+            const auto& b = states[index].node;
+            int key = steer(b, ref.at(int(b.r.steps) + m.offset), m, branch, j);
+            index = advanceKey(index, key);
+            if (states[index].terminal) break;
+        }
+        output = states[index].node;
+        if (states[index].terminal) return allScores(states[index].value);
+        const auto result = o.energy ? evaluateEnergy(output, o, ref) : evaluate(output, o, ref);
+        for (double score : result)
+            if (!isfinite(score)) throw invalid_argument("non-finite search score");
+        return result;
+    }
+};
 
 uint64_t bucket(const Env& e, double scale, double shift, bool energy) {
     const auto& s = e.v.state;
@@ -539,6 +591,7 @@ bool search(N& winner, const Options& o, const Reference& ref) {
     vector<N> beam{winner};
     beam.reserve(o.width);
     vector<Trial> pool(o.width * o.branches);
+    BranchCache cache(o);
     const int limit = o.stop ? o.stop : maxTicks;
     auto startTime = chrono::steady_clock::now();
     int lastPrint = -200;
@@ -548,8 +601,8 @@ bool search(N& winner, const Options& o, const Reference& ref) {
         double shift = uniform();
         for (int i = 0; i < count; ++i) {
             auto& trial = pool[i];
-            trial.node = beam[i / o.branches];
-            trial.scores = expand(trial.node, o, ref, i % o.branches, length);
+            trial.scores = cache.expand(beam[i / o.branches], trial.node, o, ref,
+                                        i % o.branches, length);
         }
         selectBeam(beam, pool, count, o, shift);
         if (beam.empty()) return false;
