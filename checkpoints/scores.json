@@ -15,10 +15,10 @@
     "method": "distilled"
   },
   "pulse": {
-    "seconds": 96.656,
+    "seconds": 96.576,
     "repeat": 1,
     "method": "pulse",
-    "events": 2867,
+    "events": 3015,
     "wall_ticks": 0
   }
 }
