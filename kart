@@ -36,6 +36,7 @@ case "${1:-help}" in
     echo 'bash kart search --width 144     单轮搜索并训练模仿模型'
     echo 'bash kart optimize 5             本地试 5 轮，自动验证并保存最快模型'
     echo 'bash kart optimize 3 --planner pursuit --from-meter 6500  固定前段按键，重跑最后几个弯'
+    echo 'bash kart optimize 3 --planner pursuit --energy --cut 3122  按出弯速度和存气量筛选路线'
     echo 'bash kart sectors                分段搜索两圈，支持中断后继续'
     echo 'bash kart fit-value              训练一个新的路线评估网络'
     echo 'bash kart fit-value --from-best  从最快路线出发练习不同按键'

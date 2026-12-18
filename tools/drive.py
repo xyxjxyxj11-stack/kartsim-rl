@@ -605,14 +605,15 @@ def pursuit_prefix(a, source):
 
 
 def pursuit_args(a, name, index, source, prefix, cut):
-    # Keep the requested cut and alignment fixed. Stagger the lookahead and
-    # tracking weights slightly, with a separate deterministic seed per round.
+    # Energy uses one measured preset throughout. Only the seed and the
+    # verified guide can change between rounds. Preserve the original sweep.
+    energy = getattr(a, "energy", False)
     stride, penalty, gain = (
         (8, ".56", ".89"),
         (7, ".52", ".92"),
         (9, ".60", ".86"),
-    )[index % 3]
-    return [
+    )[0 if energy else index % 3]
+    args = [
         "./pursuit",
         source,
         prefix,
@@ -622,7 +623,7 @@ def pursuit_args(a, name, index, source, prefix, cut):
         str(a.width),
         str(stride),
         str(a.seed + index),
-        "13",
+        "14" if energy else "13",
         penalty,
         gain,
         ".08",
@@ -634,6 +635,9 @@ def pursuit_args(a, name, index, source, prefix, cut):
         "75",
         "0",
     ]
+    if energy:
+        args.append("--energy")
+    return args
 
 
 def fit_value(a, w):
@@ -798,8 +802,11 @@ def search(a, w):
             "冲线微调仅支持 pulse、curve 和 pursuit，次数需在 1 到 1000000 之间"
         )
     if pursuit:
-        if a.width > 1000:
-            raise ValueError("pursuit 每次展开 13 条分支，宽度上限为 1000")
+        branches, capacity = (14, 15000) if getattr(a, "energy", False) else (13, 13000)
+        if a.width > capacity // branches:
+            raise ValueError(
+                f"pursuit 每次展开 {branches} 条分支，宽度上限为 {capacity // branches}"
+            )
         if a.cut is not None and not 0 <= a.cut < 8000:
             raise ValueError("--cut 应在 0 到 7999 帧之间")
         if not -8000 <= a.ahead <= 8000:
@@ -978,8 +985,12 @@ def main():
     for name in ["search", "optimize"]:
         d = sub.add_parser(name)
         planners = ["pulse", "curve", "value", "hybrid"]
+        width_help = "搜索宽度，默认 144"
         if name == "optimize":
             planners.append("pursuit")
+            width_help = (
+                "搜索宽度，pursuit 默认 254，启用 --energy 时默认 178，其他模式默认 144"
+            )
             d.add_argument("rounds", type=int, nargs="?", default=5)
             d.add_argument(
                 "--target",
@@ -1013,11 +1024,14 @@ def main():
                 type=int,
                 help="仅 pursuit，后段对照冠军按键时偏移的帧数，默认 1",
             )
+            d.add_argument(
+                "--energy",
+                action="store_true",
+                help="仅 pursuit，结合存气、小喷和漂移姿态筛选路线，每 8 帧展开 14 条分支",
+            )
         else:
             d.set_defaults(rounds=1)
-        d.add_argument(
-            "--width", type=int, help="搜索宽度，pursuit 默认 254，其他模式默认 144"
-        )
+        d.add_argument("--width", type=int, help=width_help)
         d.add_argument(
             "--seed", type=int, help="随机种子，pursuit 默认 501，其他模式默认 11"
         )
@@ -1051,9 +1065,12 @@ def main():
     d.add_argument("--epochs", type=int, default=72)
     a = p.parse_args()
     pursuit = getattr(a, "planner", None) == "pursuit"
+    energy = getattr(a, "energy", False)
+    if energy and not pursuit:
+        p.error("--energy 仅适用于 optimize --planner pursuit")
     if a.task in ("search", "optimize"):
         if a.width is None:
-            a.width = 254 if pursuit else 144
+            a.width = 178 if energy else 254 if pursuit else 144
         if a.seed is None:
             a.seed = 501 if pursuit else 11
     if pursuit:

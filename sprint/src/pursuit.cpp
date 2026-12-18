@@ -30,6 +30,7 @@ struct Options {
     int cut, ahead, width, stride, seed, branches;
     double penalty, gain, lag, angle, conserve, spread;
     int stop, alpha, distance, block;
+    bool energy;
 };
 
 int integer(string_view token, const char* name) {
@@ -42,9 +43,12 @@ int integer(string_view token, const char* name) {
 }
 
 Options options(int argc, char** argv) {
-    if (argc < 9 || argc > 20)
+    // Keep all legacy positions intact. The launcher passes the complete
+    // parameter list followed by one flag for the validated energy preset.
+    const bool energy = argc == 21 && string_view(argv[20]) == "--energy";
+    if (argc < 9 || (argc > 20 && !energy))
         throw invalid_argument("usage: pursuit guide prefix output cut ahead width stride seed "
-                               "[branches penalty gain lag angle conserve spread stop alpha distance block]");
+                               "[branches penalty gain lag angle conserve spread stop alpha distance block [--energy]]");
     auto number = [&](int i, double fallback) {
         if (i >= argc) return fallback;
         char* end;
@@ -62,15 +66,19 @@ Options options(int argc, char** argv) {
               argc > 16 ? integer(argv[16], "stop") : 0,
               argc > 17 ? integer(argv[17], "alpha") : 0,
               argc > 18 ? integer(argv[18], "distance") : 100,
-              argc > 19 ? integer(argv[19], "block") : 0};
+              argc > 19 ? integer(argv[19], "block") : 0, energy};
     if (o.guide.empty() || o.prefix.empty() || o.output.empty() || o.output == "-")
         throw invalid_argument("expected guide, prefix and output paths");
-    if (o.cut < 0 || o.cut >= maxTicks || (o.prefix == "-" && o.cut != 0) ||
+    if (o.cut < (energy ? -1 : 0) || o.cut >= maxTicks || (o.prefix == "-" && o.cut != 0) ||
         o.ahead < -maxTicks || o.ahead > maxTicks)
         throw invalid_argument("invalid cut or ahead (use '-' only with cut 0)");
-    if (o.width < 1 || o.branches < 2 || o.width > 13000 / o.branches ||
+    if (energy && (o.branches != 14 || o.stride != 8))
+        throw invalid_argument("--energy requires 14 branches and stride 8");
+    const int capacity = energy ? 15000 : 13000;
+    if (o.width < 1 || o.branches < 2 || o.width > capacity / o.branches ||
         o.stride < 1 || o.stride > 30)
-        throw invalid_argument("require width > 0, branches >= 2, width * branches <= 13000, stride 1..30");
+        throw invalid_argument("require width > 0, branches >= 2, width * branches <= " +
+                               to_string(capacity) + ", stride 1..30");
     if (o.spread > 1 || (o.stop && (o.stop <= o.cut || o.stop > maxTicks)) ||
         o.alpha < 0 || o.alpha > maxTicks || o.distance < 1 || o.block < 0)
         throw invalid_argument("invalid spread, stop, alpha, distance or block");
@@ -134,6 +142,8 @@ struct Sample {
     double x, z, forwardX, forwardZ, speed, slip, yaw;
     double fuel, mini, boost, decay;
     int key;
+    double phase, exceedGauge, miniTimer, driftElapsed;
+    bool exceedActive, oneSubstepDrift, activeDrift, driftTail;
 };
 
 Sample sample(const Env& e, int key) {
@@ -142,15 +152,46 @@ Sample sample(const Env& e, int key) {
     const double speed = max(.001, hypot(s.vx, s.vz));
     return {s.x, s.z, s.vx / speed, s.vz / speed, speed, s.slipAngle, -s.yawRate,
             s.nitro + s.boostGauge, r.driftLifecycleB44 + clamp(2. * r.driftLifecycleB50, 0., .5),
-            s.boostTime, r.driftDecay + max(0., r.triggerTimer), key};
+            s.boostTime, r.driftDecay + max(0., r.triggerTimer), key,
+            r.physicsState, r.instantGauge, r.driftLifecycleB44, r.driftGaugeElapsed,
+            r.instantAccelerationActive, r.oneSubstepDrift, r.activeDrift, r.driftTailLatch};
 }
+
+struct Demand {
+    double reserve = 1., boost = 0., mini = 0., exceed = 0.;
+};
 
 struct Reference {
     vector<Sample> frames;
     vector<double> clockMs;
+    vector<Demand> demand;
     int last() const { return int(frames.size()) - 1; }
     const Sample& at(int tick) const { return frames[clamp(tick, 0, last())]; }
 };
+
+// Measure upcoming boost needs on the guide only. Each activation influences
+// the preceding 288 ticks. No extra candidate rollouts or random draws.
+void measureDemand(Reference& ref) {
+    ref.demand.resize(ref.frames.size());
+    for (int j = 1; j <= ref.last(); ++j) {
+        const auto& a = ref.frames[j - 1];
+        const auto& b = ref.frames[j];
+        bool boost = a.phase < 3 && b.phase >= 3;
+        bool mini = a.miniTimer < b.miniTimer - .12;
+        bool exceed = !a.exceedActive && b.exceedActive;
+        if (!boost && !mini && !exceed) continue;
+        for (int t = max(0, j - 288); t < j; ++t) {
+            auto& d = ref.demand[t];
+            if (boost) {
+                double weight = 1. / (1. + .0046 * (j - t));
+                d.boost = max(d.boost, weight);
+                d.reserve = min(d.reserve, b.fuel + (1. - weight) * .085);
+            }
+            if (mini) d.mini = max(d.mini, 1. / (1. + .035 * (j - t)));
+            if (exceed) d.exceed = max(d.exceed, 1. / (1. + .012 * (j - t)));
+        }
+    }
+}
 
 // Match the legacy summary's interpolated guide clock at .dat precision. This
 // diagnostic never enters the search or the official race time.
@@ -160,7 +201,7 @@ double loggedCoordinate(double value) {
     return strtod(text, nullptr);
 }
 
-Reference buildReference(const Actions& keys) {
+Reference buildReference(const Actions& keys, bool energy) {
     Reference ref;
     ref.frames.reserve(keys.size() + 1);
     ref.clockMs.assign(endS + 1, keys.size() * tickMs);
@@ -183,6 +224,7 @@ Reference buildReference(const Actions& keys) {
     }
     if (!complete(b)) throw invalid_argument("guide did not finish both laps");
     ref.frames.push_back(sample(b.r.env, 3));
+    if (energy) measureDemand(ref);
     return ref;
 }
 
@@ -299,11 +341,84 @@ double fuelDifference(const Sample& a, const Sample& b) {
            .91 * (min(4., x) - min(4., y));
 }
 
-using Scores = array<double, 4>;
-Scores allScores(double value) { return {value, value, value, value}; }
+using Scores = array<double, 5>;
+Scores allScores(double value) { return {value, value, value, value, value}; }
 
 int offsetFor(double ticks, int alpha) {
     return int(clamp(round(ticks), -double(alpha), double(alpha)));
+}
+
+struct EnergyBalance {
+    double power, deficit, mismatch;
+};
+
+EnergyBalance energyBalance(const Sample& current, const Sample& target, const Demand& need) {
+    const double boost = current.boost - target.boost;
+    const double gas = current.fuel - target.fuel;
+    const double fuel = gas + boost / 2.9;
+    const double mini = current.mini - target.mini;
+    const double exceed = clamp((current.exceedGauge - target.exceedGauge) * .001, -.24, .24);
+    const double available = current.fuel * 2.9 + current.boost;
+    const double required = target.fuel * 2.9 + target.boost;
+    const double power = 1.85 * (min(1., current.boost) - min(1., target.boost)) + 3.18 * mini +
+                         1.57 * (min(1.5, available + current.mini) - min(1.5, required + target.mini)) +
+                         .89 * (min(4., available) - min(4., required)) +
+                         .92 * clamp(boost + 2.9 * gas, -.55, .55) + 1.2 * exceed;
+
+    // A low tank matters more when the guide will soon start another boost.
+    const double missing = max(0., -(gas + .28 * max(-.2, boost) + need.reserve + .018));
+    const double lack = max(0., -(fuel + .02 + need.reserve));
+    const double deficit = need.boost * (11. * sq(min(.38, missing)) + 3.8 * missing +
+                                         9. * sq(min(.46, lack)) + 1.15 * lack) +
+                           1.5 * need.mini * sq(min(0., mini)) +
+                           .86 * sq(min(0., exceed)) * need.exceed;
+    const double exceedLoss = .15 * (current.exceedActive != target.exceedActive) + 2.72 * sq(exceed) +
+        1.2 * sq(min(0., target.exceedActive ? exceed : exceed + .015)) * need.exceed;
+    const double drift = 3.7 * sq(mini) + .4 * (current.oneSubstepDrift != target.oneSubstepDrift) +
+                         .29 * sq(current.miniTimer - target.miniTimer) +
+                         .24 * (current.driftTail != target.driftTail);
+    const double mismatch = .97 * sq(current.decay - target.decay) +
+        .05 * (current.activeDrift != target.activeDrift) +
+        .063 * sq(current.driftElapsed - target.driftElapsed) + .5 * drift +
+        .19 * sq(gas) + .55 * sq(fuel) + .38 * sq(min(2., abs(boost))) +
+        .28 * (current.phase != target.phase) + exceedLoss;
+    return {power, deficit, mismatch};
+}
+
+Scores evaluateEnergy(N& b, const Options& o, const Reference& ref) {
+    // Measure the lead against the original clock. Compare energy and posture
+    // against the time-aligned guide so a faster car can enter a drift earlier.
+    const int step = int(b.r.steps) + o.ahead;
+    const auto& base = ref.at(step);
+    const auto lead = difference(b.r.env.v.state, base);
+    b.prev = lead.along / max(.58, dt * base.speed);
+    const int at = clamp(step + offsetFor(b.prev, o.alpha), 0, ref.last());
+    const auto& target = ref.frames[at];
+    const auto e = difference(b.r.env.v.state, target);
+    if (abs(e.heading) > 1.14 || lead.distanceSq > 2350) return allScores(rejected);
+
+    const auto balance = energyBalance(sample(b.r.env, 0), target, ref.demand[at]);
+    const double left = max(0, ref.last() - step);
+    const double fade = clamp(left / o.distance, 0., 1.);
+    const double remaining = clamp(left * dt, 0., 1.);
+    const double power = o.conserve * balance.power * fade;
+    const double penalty = 2.4 * balance.deficit;
+    const double error = trackingCost(e, o.angle, o.lag) + balance.mismatch * 1.32 + penalty;
+    if (error > 1.e5) return allScores(rejected);
+    const double terminal = trackingCost(e, 1., .285) + 2.24 * balance.mismatch + 1.7 * penalty;
+    const double slip = 2.84 * sq(e.slip + .115 * e.yaw) * fade +
+                        5.3 * sq(e.heading + .205 * e.slip + .048 * e.yaw) * remaining +
+                        .015 * sq(e.lateral) * remaining;
+    const double speed = lead.along + o.gain * lead.speed * remaining;
+    const double raw = speed + power - slip;
+
+    // Pass order is significant: progress, tracking, stability, reserves, speed.
+    return {raw - o.penalty * error * fade,
+            interp(raw, .09 * raw - terminal, clamp(left / 17., 0., 1.)),
+            interp(raw, speed + .32 * power - .88 * error, fade),
+            interp(raw, .16 * speed + power - .4 * (error + .73 * terminal) - 1.4 * balance.deficit, fade),
+            interp(raw, lead.along + lead.speed * (o.gain + .33) + 1.02 * power -
+                        .096 * (error + 1.7 * penalty), remaining)};
 }
 
 Scores evaluate(N& b, const Options& o, const Reference& ref) {
@@ -326,18 +441,16 @@ Scores evaluate(N& b, const Options& o, const Reference& ref) {
     double raw = gain - 2.8 * sq(adjusted.slip + .12 * adjusted.yaw) * fade -
                  5.2 * sq(adjusted.heading + .21 * adjusted.slip + .047 * adjusted.yaw) * remaining -
                  .011 * sq(delta.lateral) * remaining;
-    Scores result{raw - o.penalty * error * fade,
-                  interp(raw, .07 * gain - cost, clamp(left / 16., 0., 1.)),
-                  interp(raw, gain - .94 * error, fade), gain - .09 * error * remaining};
-    for (double score : result)
-        if (!isfinite(score)) throw invalid_argument("non-finite search score");
-    return result;
+    return {raw - o.penalty * error * fade,
+            interp(raw, .07 * gain - cost, clamp(left / 16., 0., 1.)),
+            interp(raw, gain - .94 * error, fade), gain - .09 * error * remaining};
 }
 
 Scores expand(N& b, const Options& o, const Reference& ref, int branch, int length) {
     b.used = 0;
     int offset = o.ahead;
-    if (o.alpha && b.r.steps - o.cut > 32) offset += offsetFor(b.prev, o.alpha);
+    const bool aligned = o.energy ? b.r.steps - o.cut >= 16 : b.r.steps - o.cut > 32;
+    if (o.alpha && aligned) offset += offsetFor(b.prev, o.alpha);
     const auto m = plan(branch, length, offset);
     auto& e = b.r.env;
     for (int j = 0; j < length; ++j) {
@@ -354,19 +467,28 @@ Scores expand(N& b, const Options& o, const Reference& ref, int branch, int leng
         }
         if (result.done != Done::Running) return allScores(rejected);
     }
-    return evaluate(b, o, ref);
+    const auto result = o.energy ? evaluateEnergy(b, o, ref) : evaluate(b, o, ref);
+    for (double score : result)
+        if (!isfinite(score)) throw invalid_argument("non-finite search score");
+    return result;
 }
 
-uint64_t bucket(const Env& e, double scale, double shift) {
+uint64_t bucket(const Env& e, double scale, double shift, bool energy) {
     const auto& s = e.v.state;
     const auto& r = e.v.runtime;
-    uint64_t code = 123;
+    uint64_t code = energy ? 173 : 123;
     auto add = [&](double value, double size) {
         code = code * 1000003 + int64_t(floor(value / (scale * size) + shift)) + 8192;
     };
-    add(s.x, .5); add(s.z, .5); add(s.slipAngle, .042); add(s.yawRate, .25);
-    add(s.vx, .63); add(s.vz, .63); add(r.driftDecay + max(0., r.triggerTimer), .10);
-    add(r.stateRemainingMs, 160); add(r.driftLifecycleB44, .093); add(r.driftLifecycleB50, .16);
+    const double position = energy ? .46 : .5, velocity = energy ? .64 : .63;
+    add(s.x, position); add(s.z, position);
+    add(s.slipAngle, energy ? .043 : .042); add(s.yawRate, energy ? .245 : .25);
+    add(s.vx, velocity); add(s.vz, velocity);
+    add(r.driftDecay + max(0., r.triggerTimer), .10);
+    add(r.stateRemainingMs, energy ? 187 : 160);
+    add(r.driftLifecycleB44, energy ? .098 : .093);
+    add(r.driftLifecycleB50, energy ? .17 : .16);
+    if (energy) add(s.nitro + s.boostGauge, .178);
     return code;
 }
 
@@ -389,7 +511,8 @@ void selectBeam(vector<N>& beam, vector<Trial>& pool, int count, const Options& 
         for (int i : order) {
             auto& trial = pool[i];
             auto& b = trial.node;
-            if (trial.scores[0] < -1.e6 || !seen.insert(bucket(b.r.env, scale, shift)).second) continue;
+            if (trial.scores[0] < -1.e6) continue;
+            if (!seen.insert(bucket(b.r.env, scale, shift, o.energy)).second) continue;
             hist.push_back({b.keys, b.used, b.h});
             b.h = int(hist.size()) - 1;
             b.score = trial.scores[0];
@@ -398,6 +521,14 @@ void selectBeam(vector<N>& beam, vector<Trial>& pool, int count, const Options& 
             if (int(beam.size()) >= limit) break;
         }
     };
+    if (o.energy) {
+        take(0, max(1, int(o.width * (1. - o.spread))), .75);
+        take(1, int(o.width * (1. - o.spread * .63)), .30);
+        take(2, int(o.width * (1. - o.spread * .40)), .50);
+        take(3, int(o.width * (1. - o.spread * .23)), .68);
+        take(4, o.width, 1.28);
+        return;
+    }
     take(0, max(1, int(o.width * (1. - o.spread))), .76);
     take(1, int(o.width * (1. - o.spread * .55)), .31);
     take(2, int(o.width * (1. - o.spread * .25)), .47);
@@ -525,12 +656,19 @@ bool publishReplay(const string& path, const Actions& keys, const N& winner, con
 
 int main(int argc, char** argv) {
     try {
-        const auto o = options(argc, argv);
+        auto o = options(argc, argv);
         const auto guide = readActions(o.guide);
         const auto prefix = readActions(o.prefix, o.cut);
+        // An experimental cut of -1 consumes the entire external prefix.
+        // Alignment offsets must count from the actual number of replayed ticks.
+        if (o.cut == -1) {
+            o.cut = int(prefix.size());
+            if (o.cut >= maxTicks || (o.stop && o.stop <= o.cut))
+                throw invalid_argument("prefix leaves no search window");
+        }
         initialize();
         gen.seed(o.seed);
-        const auto ref = buildReference(guide);
+        const auto ref = buildReference(guide, o.energy);
         N winner;
         init(winner);
         for (int key : prefix) replayStep(winner, key);
