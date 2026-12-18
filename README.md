@@ -110,6 +110,15 @@ bash kart optimize 5 --width 658 --seed 31
 
 ### 再训练路线评估网络
 
+要用最快的模型继续优化评分网络，运行以下命令。
+
+```bash
+bash kart fit-value --from-best --batches 128 --epochs 72
+```
+
+程序先重跑两种动作规格的最快板车，从同帧松油路线选出不同位置，每一批试 48 个可选状态。给同一个入弯状态换几种操作，各自向前模拟约 0.4 至 1.9 秒，比较跑了多远、是否碰墙以及出弯的余力。训练时留出连续的样本块评估预测误差。完成后会打印一条 `bash kart optimize 3 --value …` 命令，用新网络搜索并比较整个赛程。评分网络只负责选路线，单独训练它不会替换驾驶权重。
+
+
 `bash kart fit-value` 会从基准 PPO 和一条固定板车路线采样，模拟不同的漂移、转向与加速，记录接下来约 0.5 到 2.6 秒的进度，训练一个 96 输入、两层 192 单元、单输出的网络。这个网络只在离线搜索时使用。命令会打印试用新网络的完整路径。第一次可用 `bash kart fit-value --batches 12 --epochs 5` 快速测试流程，再使用默认参数进行正式训练。新网络要用完整比赛才能判断是否更快。
 
 `checkpoints/pace.bin` 保存本次搜索的评估网络，`checkpoints/value-reference.actions.json` 是用于比较的固定动作序列。若想对照原先的 32 毫秒决策方案，使用 `bash kart search --planner hybrid` 即可。

@@ -48,3 +48,4 @@
 !/checkpoints/pulse.pt
 !/checkpoints/pulse.actions.json
 !/checkpoints/pulse.fingering.json
+!/sprint/src/follow.cpp

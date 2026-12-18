@@ -318,7 +318,7 @@ def export(ws, path):
     print(out)
 
 
-def prepare(w, proof_only=False):
+def prepare(w, proof_only=False, *, follow=False):
     # Build the local scene via KartSim's own exporter. No game resource in git.
     sim = S / "sim"
     runs = S / "runs"
@@ -336,6 +336,8 @@ def prepare(w, proof_only=False):
         if proof_only
         else ["edgeproof", "trace", "hybrid", "sector", "dataset", "ordered"]
     )
+    if follow:
+        targets.append("follow")
     build = [
         n
         for n in targets
@@ -347,6 +349,7 @@ def prepare(w, proof_only=False):
                 src / (n + ".cpp"),
                 src / "hybrid.cpp",
                 src / "sector.cpp",
+                src / "ordered.cpp",
                 S / "build.sh",
             ]
         )
@@ -492,12 +495,35 @@ def value_args(a, name, index, source):
 
 
 def fit_value(a, w):
-    if not 1 <= a.batches <= 5000:
-        raise ValueError("batches 参数超出范围")
-    prepare(w)
+    if not 1 <= a.batches <= 5000 or not 1 <= a.epochs <= 5000:
+        raise ValueError("batches 和 epochs 的可用范围是 1 到 5000")
+    prepare(w, follow=a.from_best)
     name = "runs/value-" + stamp()
-    guarded(
-        [
+    if a.from_best:
+        command = [
+            "./follow",
+            name + ".data",
+            str(a.seed),
+            str(a.batches),
+            DEST / "pace.bin",
+            "runs/ordered-base",
+            "runs/incumbent",
+        ]
+        options = [
+            "--block-size",
+            "192",
+            "--bootstrap",
+            "0.88",
+            "--quantile",
+            "0.77",
+            "--weights",
+            "0.20",
+            "0.32",
+            "0.32",
+            "0.16",
+        ]
+    else:
+        command = [
             "./dataset",
             "runs/pace-reference",
             name + ".data",
@@ -505,10 +531,9 @@ def fit_value(a, w):
             str(a.batches),
             "runs/reference",
             "runs/pace-reference",
-        ],
-        S,
-        S / (name + ".memory"),
-    )
+        ]
+        options = []
+    guarded(command, S, S / (name + ".memory"))
     guarded(
         [
             PY,
@@ -518,11 +543,15 @@ def fit_value(a, w):
             name + ".data",
             "--epochs",
             str(a.epochs),
+            *options,
         ],
         S,
         S / (name + ".fit-memory"),
     )
-    print("新网络已保存，试跑命令为 bash kart search --value sprint/" + name + ".bin")
+    mode = "optimize 3" if a.from_best else "search"
+    print(
+        f"新评分网络已保存，可用 bash kart {mode} --value sprint/{name}.bin 比较完整用时"
+    )
 
 
 def fit_driver(name, repeat, pulse=False):
@@ -724,6 +753,11 @@ def main():
     d.add_argument("--value", type=Path, default=DEST / "pace.bin")
     d.add_argument("--resume", type=Path)
     d = sub.add_parser("fit-value")
+    d.add_argument(
+        "--from-best",
+        action="store_true",
+        help="从两种最佳板车路线及临近跑法更新评分网络",
+    )
     d.add_argument("--seed", type=int, default=81)
     d.add_argument("--batches", type=int, default=128)
     d.add_argument("--epochs", type=int, default=72)

@@ -26,12 +26,20 @@ def fit(a):
     data = read_rows(a.data)
     n = len(data)
     assert n >= 2000
+    valid = min(24000, max(1000, n // 10))
+    if a.block_size:
+        # Keep neighboring decisions together when drawing the validation blocks.
+        chunks = data.split(a.block_size)
+        ids = torch.randperm(len(chunks)).tolist()
+        held = min(len(chunks) - 1, max(1, round(valid / a.block_size)))
+        valid = sum(len(chunks[i]) for i in ids[:held])
+        data = torch.cat([chunks[i] for i in ids])
     raw = data[:, :96].contiguous()
     meta = data[:, 96:]
-    std, mean = torch.std_mean(raw, 0)
+    std, mean = torch.std_mean(raw[valid:], 0)
     inv = 1 / (std + 0.005)
     x = ((raw - mean) * inv).clamp(-6, 6)
-    values = meta[:, 8:12] + meta[:, 12:16]
+    values = meta[:, 8:12] + a.bootstrap * meta[:, 12:16]
     weights = torch.tensor(a.weights, dtype=torch.float32)
     y = (values @ (weights / weights.sum())).clamp(-30, 11)
     warm = meta[:, 1]
@@ -48,7 +56,6 @@ def fit(a):
         nn.Linear(96, 192), nn.Tanh(), nn.Linear(192, 192), nn.Tanh(), nn.Linear(192, 1)
     )
     optim = torch.optim.Adam(network.parameters(), lr=a.lr, eps=1e-6)
-    valid = min(24000, max(1000, n // 10))
 
     def obj(err):
         weight = torch.where(err > 0, a.quantile, 1 - a.quantile)
@@ -91,6 +98,8 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("out")
     p.add_argument("data", nargs="+")
+    p.add_argument("--block-size", type=int, choices=[0, 48, 192], default=0)
+    p.add_argument("--bootstrap", type=float, default=1.0)
     p.add_argument("--epochs", type=int, default=80)
     p.add_argument("--threads", type=int, default=2)
     p.add_argument("--batch", type=int, default=2048)
