@@ -21,7 +21,7 @@ case "${1:-help}" in
     "$GYM/.venv/bin/kartsim-gym" setup --tracks village_R01 --native
     exec "$GYM/.venv/bin/python" -u tools/drive.py verify
     ;;
-  verify|train|export|search|optimize|fit-value|race|prepare|promote|check)
+  verify|train|export|search|optimize|sectors|fit-value|race|prepare|promote|check)
     if [[ ! -x $GYM/.venv/bin/python ]]; then echo '请先运行 bash kart setup'; exit 1; fi
     if [[ $(git -C "$GYM" rev-parse HEAD) != "$REV" ]]; then echo 'kartsim-gym 版本不匹配'; exit 1; fi
     exec "$GYM/.venv/bin/python" -u tools/drive.py "$@"
@@ -35,6 +35,7 @@ case "${1:-help}" in
     echo 'bash kart export [文件]          输出指法并验证回放'
     echo 'bash kart search --width 144     单轮搜索并训练模仿模型'
     echo 'bash kart optimize 5             本地试 5 轮，自动验证并保存最快模型'
+    echo 'bash kart sectors                分段搜索两圈，支持中断后继续'
     echo 'bash kart fit-value              训练一个新的路线评估网络'
     echo 'bash kart promote 文件           验证更快的模型后，手动更新本机最快记录'
     ;;

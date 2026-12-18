@@ -596,6 +596,79 @@ def search(a, w):
         print(f"本次最佳 {record:.3f} s，模型位于 {path}")
 
 
+def sectors(a, w):
+    runs = S / "runs"
+    if not 1 <= a.workers <= 12:
+        raise ValueError("并行进程数应为 1 到 12")
+    if a.resume:
+        folder = a.resume.resolve()
+        if folder.parent != runs.resolve() or not re.fullmatch(
+            r"sectors-[0-9-]+", folder.name
+        ):
+            raise ValueError("请传入启动时打印的 sprint/runs/sectors-... 目录")
+        config = json.loads((folder / "run.json").read_text())
+        if config.get("version") != 1:
+            raise ValueError("本次分段搜索配置不兼容")
+        for file in ("teacher", "teacher.dat", "pace.bin"):
+            if digest(folder / file) != config["hashes"][file]:
+                raise ValueError(f"续训数据校验失败 {file}")
+    else:
+        folder = runs / ("sectors-" + stamp())
+        config = {
+            "version": 1,
+            "width": a.width,
+            "num": a.num,
+            "elite": a.elite,
+            "start": a.start,
+            "seed": a.seed,
+        }
+    if (
+        not 8 <= config["width"] <= 1000
+        or not 2 <= config["elite"] <= config["num"] <= 200
+    ):
+        raise ValueError(
+            "宽度范围为 8 到 1000，每段试 2 到 200 条，保留条数在 2 到尝试条数之间"
+        )
+    if not 0 <= config["start"] <= 6800:
+        raise ValueError("起始位置超出范围")
+    prepare(w)
+    name = "runs/" + folder.name
+    if not a.resume:
+        folder.mkdir()
+        for file, source in [
+            ("teacher", runs / "ordered-base"),
+            ("teacher.dat", runs / "ordered-base.dat"),
+            ("pace.bin", a.value),
+        ]:
+            shutil.copyfile(source, folder / file)
+        config["hashes"] = {
+            f: digest(folder / f) for f in ("teacher", "teacher.dat", "pace.bin")
+        }
+        (folder / "run.json").write_text(json.dumps(config, indent=2))
+    print(
+        f"继续本次任务可运行 bash kart sectors --resume sprint/{name} --workers {a.workers}",
+        flush=True,
+    )
+    guarded(
+        [PY, "-u", "src/relay.py", name, "--workers", str(a.workers)],
+        S,
+        folder / ("memory-" + stamp() + ".log"),
+    )
+    result = json.loads((folder / "rank.json").read_text())
+    if result["s"] != 7100 or not result["top"][0]["finished"]:
+        raise RuntimeError("没有完整的两圈结果")
+    b = result["top"][0]
+    path = Path(b["file"])
+    if path.parent != Path(name) or not re.fullmatch(r"s7100-\d+", path.name):
+        raise ValueError("路径校验失败")
+    record = verify_files()["pulse"]["seconds"]
+    print(f"本次最快完整路线 {b['t']:.3f} 秒，已有模型 {record:.3f} 秒")
+    if b["t"] < record - 0.00001:
+        fit_driver(str(path), 1, True)
+    else:
+        print("本次没有刷新纪录，继续保留原模型")
+
+
 def main():
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="task", required=True)
@@ -633,6 +706,15 @@ def main():
             default="pulse" if name == "optimize" else "value",
         )
         d.add_argument("--value", type=Path, default=DEST / "pace.bin")
+    d = sub.add_parser("sectors")
+    d.add_argument("--workers", type=int, default=min(4, os.cpu_count() or 1))
+    d.add_argument("--width", type=int, default=160)
+    d.add_argument("--seed", type=int, default=221)
+    d.add_argument("--num", type=int, default=16)
+    d.add_argument("--elite", type=int, default=4)
+    d.add_argument("--from-meter", dest="start", type=int, default=0)
+    d.add_argument("--value", type=Path, default=DEST / "pace.bin")
+    d.add_argument("--resume", type=Path)
     d = sub.add_parser("fit-value")
     d.add_argument("--seed", type=int, default=81)
     d.add_argument("--batches", type=int, default=128)
@@ -652,6 +734,8 @@ def main():
         verify(w)
     if a.task == "prepare":
         prepare(w)
+    if a.task == "sectors":
+        sectors(a, w)
     if a.task == "fit-value":
         fit_value(a, w)
     if a.task in ("search", "optimize"):
@@ -680,4 +764,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("\n本次运行已中断，已完成的分段和检查点保留在本机。")
+        raise SystemExit(130) from None
