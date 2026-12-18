@@ -318,7 +318,7 @@ def export(ws, path):
     print(out)
 
 
-def prepare(w, proof_only=False, *, follow=False, finish=False):
+def prepare(w, proof_only=False, *, follow=False, finish=False, pursuit=False):
     # Build the local scene via KartSim's own exporter. No game resource in git.
     sim = S / "sim"
     runs = S / "runs"
@@ -340,6 +340,8 @@ def prepare(w, proof_only=False, *, follow=False, finish=False):
         targets.append("follow")
     if finish:
         targets.append("finish")
+    if pursuit:
+        targets.append("pursuit")
     build = [
         n
         for n in targets
@@ -529,8 +531,8 @@ def value_args(a, name, index, source):
     return list(map(str, argv))
 
 
-def focus_args(a, name, index, source):
-    """Compare activation points with a shared prefix, model, seed and search width."""
+def meter_cut(source, meter):
+    """Count inputs preceding the requested distance on the guide's two-lap line."""
     import numpy as np
 
     sys.path.insert(0, str(S / "src"))
@@ -541,7 +543,12 @@ def focus_args(a, name, index, source):
     traces = np.loadtxt(S / (source + ".dat"))
     line = np.loadtxt(S / "runs/line")
     distance = measure(traces, line)[:, 0]
-    count = int(np.searchsorted(distance, a.from_meter))
+    return int(np.searchsorted(distance, meter))
+
+
+def focus_args(a, name, index, source):
+    """Compare activation points with a shared prefix, model, seed and search width."""
+    count = meter_cut(source, a.from_meter)
     # Seven different activation distances, then change seed and proposal settings.
     shifts = [0, -34, 18, 30, -14, 10, 40]
     batch, slot = divmod(index, len(shifts))
@@ -564,6 +571,69 @@ def focus_args(a, name, index, source):
     if len(args) > 34:
         args[34] = "1" if a.planner == "curve" else "0"
     return args
+
+
+def pursuit_prefix(a, source):
+    # Resolve meter positions once on the starting champion, never on an
+    # incomplete prefix or a later winner. Only the consumed keys are required.
+    cut = a.cut
+    if a.from_meter is not None:
+        cut = meter_cut(source, a.from_meter)
+    path = a.prefix.resolve() if a.prefix else S / source
+    if not path.is_file():
+        raise ValueError(f"找不到前段按键文件 {path}")
+    locked = []
+    with path.open("rb") as f:
+        while cut is None or len(locked) < cut:
+            line = f.readline(64)
+            if not line:
+                break
+            key = line.strip()
+            if len(line) == 64 or not key.isdigit() or int(key) >= 96:
+                raise ValueError(
+                    f"{path} 第 {len(locked) + 1} 行应为一个 0 到 95 的动作编号"
+                )
+            locked.append(str(int(key)).encode())
+            if len(locked) >= 8000:
+                raise ValueError("前段过长，请用 --cut 指定少于 8000 帧的前段")
+    if cut is None and not locked:
+        raise ValueError("前段按键文件为空")
+    if cut is not None and len(locked) != cut:
+        raise ValueError(f"前段只有 {len(locked)} 帧，无法锁定 {cut} 帧")
+    print(f"锁定前 {len(locked)} 帧，前段来自 {path}")
+    return os.path.relpath(path, S), locked
+
+
+def pursuit_args(a, name, index, source, prefix, cut):
+    # Keep the requested cut and alignment fixed. Stagger the lookahead and
+    # tracking weights slightly, with a separate deterministic seed per round.
+    stride, penalty, gain = (
+        (8, ".56", ".89"),
+        (7, ".52", ".92"),
+        (9, ".60", ".86"),
+    )[index % 3]
+    return [
+        "./pursuit",
+        source,
+        prefix,
+        name,
+        str(cut),
+        str(a.ahead),
+        str(a.width),
+        str(stride),
+        str(a.seed + index),
+        "13",
+        penalty,
+        gain,
+        ".08",
+        ".31",
+        ".75",
+        ".64",
+        "0",
+        "1",
+        "75",
+        "0",
+    ]
 
 
 def fit_value(a, w):
@@ -658,6 +728,50 @@ def fit_driver(name, repeat, pulse=False):
     print("仅在确认更快后升级本地记录，可运行 bash kart promote sprint/" + name + ".pt")
 
 
+def search_round(a, name, args, index, locked):
+    """Run one planner and optionally refine only its unlocked suffix."""
+    row = {"run": name, "args": args, "verified": False}
+    try:
+        guarded(args, S, S / (name + ".memory"))
+    except subprocess.CalledProcessError as exc:
+        if a.planner != "pursuit" or exc.returncode != 3:
+            raise
+        # No action, trace or observation file is produced for an unfinished run.
+        row.update(returncode=3, seconds=None)
+        return row
+
+    def measured(stem):
+        if locked and (S / stem).read_bytes().splitlines()[: len(locked)] != locked:
+            raise ValueError("检测到指定起点前的输入被改变，已放弃候选")
+        last = (S / (stem + ".dat")).read_text().splitlines()[-1]
+        return float(last.split()[0]) * 0.001
+
+    seconds = measured(name)
+    polish = getattr(a, "polish", 0)
+    if polish:
+        span = min(394, len((S / name).read_bytes().splitlines()) - len(locked))
+        if span >= 4:
+            refined = name + "-finish"
+            extra = [
+                "./finish",
+                name,
+                refined,
+                str(span),
+                str(polish),
+                str(a.seed + 142 + index),
+                "0.033",
+            ]
+            print(f"冲线微调前 {seconds:.3f} s，最多试 {polish} 组按键")
+            guarded(extra, S, S / (refined + ".memory"))
+            row.update(polish=extra, before_polish=round(seconds, 3))
+            if (S / (refined + ".dat")).exists():
+                result = measured(refined)
+                if result < seconds:
+                    row["run"], seconds = refined, result
+    row["seconds"] = round(seconds, 3)
+    return row
+
+
 def search(a, w):
     if a.paired_value and (
         a.planner != "curve"
@@ -669,19 +783,32 @@ def search(a, w):
         raise ValueError("width 可选范围 8 到 1300")
     if not 1 <= a.rounds <= 5000:
         raise ValueError("轮数应在 1 到 5000 之间")
-    focus = getattr(a, "from_meter", 0)
-    if focus and (a.planner not in ("pulse", "curve") or not 1 <= focus <= 6900):
+    pursuit = a.planner == "pursuit"
+    pulse = a.planner in ("pulse", "curve", "pursuit")
+    focus = getattr(a, "from_meter", None)
+    if not pursuit and focus == 0:
+        focus = None  # Legacy planners use zero to start at the grid.
+    if focus is not None and (not pulse or not 1 <= focus <= 6900):
         raise ValueError(
-            "指定位置优化仅支持 pulse 和 curve 模式，起点需在 1 到 6900 米之间"
+            "指定位置优化仅支持 pulse、curve 和 pursuit，起点需在 1 到 6900 米之间"
         )
     polish = getattr(a, "polish", 0)
-    if polish and (a.planner not in ("pulse", "curve") or not 1 <= polish <= 1000000):
+    if polish and (not pulse or not 1 <= polish <= 1000000):
         raise ValueError(
-            "冲线微调仅支持 pulse 和 curve 模式，试验次数可设为 1 到 1000000"
+            "冲线微调仅支持 pulse、curve 和 pursuit，次数需在 1 到 1000000 之间"
         )
-    prepare(w, finish=bool(polish))
+    if pursuit:
+        if a.width > 1000:
+            raise ValueError("pursuit 每次展开 13 条分支，宽度上限为 1000")
+        if a.cut is not None and not 0 <= a.cut < 8000:
+            raise ValueError("--cut 应在 0 到 7999 帧之间")
+        if not -8000 <= a.ahead <= 8000:
+            raise ValueError("--ahead 应在 -8000 到 8000 帧之间")
+        last_seed = a.seed + a.rounds - 1 + (142 if polish else 0)
+        if a.seed < -(2**31) or last_seed >= 2**31:
+            raise ValueError("搜索和微调的种子必须在 32 位有符号整数范围内")
+    prepare(w, finish=bool(polish), pursuit=pursuit)
     repeat = 2 if a.planner == "hybrid" else 1
-    pulse = a.planner in ("pulse", "curve")
     if a.planner == "curve":
         subprocess.run(
             [PY, "src/export.py", PULSE, "runs/previous-driver.bin"], cwd=S, check=True
@@ -689,13 +816,23 @@ def search(a, w):
     record = verify_files()["pulse" if pulse else "fastest"]["seconds"]
     prefix = "runs/experiment-" + stamp()
     source = "runs/ordered-base" if pulse else "runs/incumbent"
+    locked = []
+    if pursuit:
+        origin, locked = pursuit_prefix(a, source)
     best_name = None
     for i in range(a.rounds):
         name = prefix + f"-{i + 1:03d}"
-        if focus:
+        if pursuit:
+            args = pursuit_args(
+                a, name, i, source, origin if a.prefix else source, len(locked)
+            )
+        elif focus:
             if i % 7 == 0:
                 fixed_source = source
             args = focus_args(a, name, i, fixed_source)
+            locked = (S / fixed_source).read_bytes().splitlines()[: int(args[5])]
+            if len(locked) != int(args[5]):
+                raise ValueError("指定起点超过了参考按键长度")
         elif a.planner == "hybrid":
             args = [
                 "./hybrid",
@@ -718,52 +855,14 @@ def search(a, w):
         else:
             args = value_args(a, name, i, source)
         print(f"第 {i + 1}/{a.rounds} 轮", " ".join(args))
-        guarded(args, S, S / (name + ".memory"))
-
-        def measured(stem):
-            line = (S / (stem + ".dat")).read_text().splitlines()[-1]
-            return float(line.split()[0]) * 0.001
-
-        seconds = measured(name)
-        seed_result = seconds
-        extra = None
-        span = 394
-        if polish and focus:
-            # Keep every input before --from-meter fixed during the final search as well.
-            span = min(span, len((S / name).read_bytes().splitlines()) - int(args[5]))
-        if polish and span >= 4:
-            refined = name + "-finish"
-            # Keep this random stream separate from the route planner.
-            extra = [
-                "./finish",
-                name,
-                refined,
-                str(span),
-                str(polish),
-                str(a.seed + 142 + i),
-                "0.033",
-            ]
-            print(f"冲线微调前 {seconds:.3f} s，最多试 {polish} 组按键")
-            guarded(extra, S, S / (refined + ".memory"))
-            if (S / (refined + ".dat")).exists() and measured(refined) < seconds:
-                name = refined
-                seconds = measured(name)
-        if focus:
-            locked = int(args[5])
-            before = (S / fixed_source).read_bytes().splitlines()[:locked]
-            after = (S / name).read_bytes().splitlines()[:locked]
-            if len(after) != locked or after != before:
-                raise ValueError("检测到指定起点前的输入被改变，已放弃候选")
-        row = {
-            "run": name,
-            "seconds": round(seconds, 3),
-            "args": args,
-            "verified": False,
-        }
-        if extra:
-            row.update(polish=extra, before_polish=round(seed_result, 3))
-        print(f"本轮搜索 {seconds:.3f} s，原纪录 {record:.3f} s")
-        if a.task == "search" or seconds < record - 0.00001:
+        row = search_round(a, name, args, i, locked)
+        name, seconds = row["run"], row["seconds"]
+        if seconds is None:
+            row["record"] = record
+            print(f"本轮未完赛，保留原纪录 {record:.3f} s")
+        else:
+            print(f"本轮搜索 {seconds:.3f} s，原纪录 {record:.3f} s")
+        if seconds is not None and (a.task == "search" or seconds < record - 0.00001):
             fit_driver(name, repeat, pulse)
             row["verified"] = True
             if seconds < record - 0.00001:
@@ -878,7 +977,9 @@ def main():
     d.add_argument("--child", type=Path, help=argparse.SUPPRESS)
     for name in ["search", "optimize"]:
         d = sub.add_parser(name)
+        planners = ["pulse", "curve", "value", "hybrid"]
         if name == "optimize":
+            planners.append("pursuit")
             d.add_argument("rounds", type=int, nargs="?", default=5)
             d.add_argument(
                 "--target",
@@ -891,19 +992,38 @@ def main():
                 default=0,
                 help="每轮搜索后，在冲线前的 394 帧内尝试指定次数的微调",
             )
-            d.add_argument(
+            start = d.add_mutually_exclusive_group()
+            start.add_argument(
                 "--from-meter",
                 type=int,
-                default=0,
-                help="沿用当前最佳模型的前段按键，从指定米数开始尝试不同加速时机",
+                help="按冠军的两圈参考线距离确定前段帧数，pursuit 未指定前段时默认 6500 米",
+            )
+            start.add_argument(
+                "--cut",
+                type=int,
+                help="仅 pursuit，精确保留前 N 帧按键，与 --from-meter 互斥",
+            )
+            d.add_argument(
+                "--prefix",
+                type=Path,
+                help="仅 pursuit，每行一个动作编号，默认保留文件的全部按键",
+            )
+            d.add_argument(
+                "--ahead",
+                type=int,
+                help="仅 pursuit，后段对照冠军按键时偏移的帧数，默认 1",
             )
         else:
             d.set_defaults(rounds=1)
-        d.add_argument("--width", type=int, default=144)
-        d.add_argument("--seed", type=int, default=11)
+        d.add_argument(
+            "--width", type=int, help="搜索宽度，pursuit 默认 254，其他模式默认 144"
+        )
+        d.add_argument(
+            "--seed", type=int, help="随机种子，pursuit 默认 501，其他模式默认 11"
+        )
         d.add_argument(
             "--planner",
-            choices=["pulse", "curve", "value", "hybrid"],
+            choices=planners,
             default="pulse" if name == "optimize" else "value",
         )
         d.add_argument("--paired-value", type=Path, help="指定 curve 的第二个评分网络")
@@ -930,7 +1050,22 @@ def main():
     d.add_argument("--batches", type=int, default=128)
     d.add_argument("--epochs", type=int, default=72)
     a = p.parse_args()
-    torch.set_num_threads(2)
+    pursuit = getattr(a, "planner", None) == "pursuit"
+    if a.task in ("search", "optimize"):
+        if a.width is None:
+            a.width = 254 if pursuit else 144
+        if a.seed is None:
+            a.seed = 501 if pursuit else 11
+    if pursuit:
+        if a.ahead is None:
+            a.ahead = 1
+        if a.prefix is None and a.cut is None and a.from_meter is None:
+            a.from_meter = 6500
+    elif a.task == "optimize" and any(
+        v is not None for v in (a.prefix, a.cut, a.ahead)
+    ):
+        p.error("--prefix、--cut 和 --ahead 仅适用于 optimize --planner pursuit")
+    torch.set_num_threads(1 if pursuit else 2)
     scores = verify_files()
     if a.task in ("race", "export") and a.model is None:
         a.model = (
