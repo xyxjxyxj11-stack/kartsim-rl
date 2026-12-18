@@ -309,6 +309,10 @@ def value_args(a, name, index, source):
     params = [10, 14, 2, 3.3, 0.91, 0.69, 0.8, 0.45, 0.46, 0.85, 0.24]
     weight = 0.75
     pressure = 1.0
+    if a.width >= 512:
+        params = [10, 14, 2, 3.65, 0.95, 0.7, 0.76, 0.42, 0.44, 0.71, 0.15]
+        weight = 0.95
+        pressure = 1.04
     if index:
         params = [
             10,
@@ -379,7 +383,7 @@ def fit_value(a, w):
 
 def fit_driver(name, repeat):
     guarded(
-        [PY, "-u", "src/distill.py", name, str(repeat), name + ".pt", "7200"],
+        [PY, "-u", "src/distill.py", name, str(repeat), name + ".pt", "12000"],
         S,
         S / (name + ".fit-memory"),
     )
