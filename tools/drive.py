@@ -460,17 +460,17 @@ def value_args(a, name, index, source):
     ]
     if a.planner == "pulse":
         argv[0] = "./ordered"
-        argv[9] = 14 if not index else rng.choice([10, 12, 14, 16])
+        argv[9] = 12 if not index else rng.choice([10, 12, 14, 16])
         argv[10] = 3 if not index else rng.choice([2, 3, 3, 3])
         if not index:
             argv[11:19] = [3.65, 0.95, 0.70, 0.76, 0.42, 0.44, 0.71, 0.15]
-            argv[20:22] = [0.92, 1.04]
-        reserve = 1.12 if not index else round(rng.uniform(0.40, 1.65), 3)
-        slip = 0.83 if not index else round(rng.uniform(0.16, 1.25), 3)
-        frequency = 0.64 if not index else round(rng.uniform(0.25, 1.22), 3)
+            argv[20:22] = [0.89, 1.07]
+        reserve = 1.04 if not index else round(rng.uniform(0.40, 1.65), 3)
+        slip = 0.60 if not index else round(rng.uniform(0.16, 1.25), 3)
+        frequency = 0.61 if not index else round(rng.uniform(0.25, 1.22), 3)
         argv.extend([0, reserve, slip, 0.14, 1, frequency])
         if not index:
-            argv.extend([990, 2980, 4264, 6463])
+            argv.extend([973, 2980, 4312, 6467])
         elif index % 6:
             argv.extend(
                 [
@@ -479,6 +479,14 @@ def value_args(a, name, index, source):
                     rng.randint(4205, 4485),
                     rng.randint(6448, 6483),
                 ]
+            )
+        else:
+            argv.extend([0, 0, 0, 0])
+        if not index:
+            argv.extend([2, 1, 0.42])
+        elif index % 3 != 1:
+            argv.extend(
+                [rng.choice([1, 2, 2, 3]), 1, round(rng.uniform(0.16, 1.12), 3)]
             )
     return list(map(str, argv))
 

@@ -102,6 +102,48 @@ struct EnergyWindows {
     return encodeAction(keys);
  }
 } windows;
+// The settings below apply only to the offline planner. A protected branch
+// replays one complete guide from the grid and may seed alternatives at any tick.
+int refineKeys(N& b, int action, int k) {
+    if (k == 0 && b.group) return guide.key(b.r.steps);
+    b.group = 0;
+    if (k != 6 && k != 8 && k != 9 && k != 11) return action;
+    auto& car = b.r.env.v;
+    auto& r = car.runtime;
+    auto& t = car.state;
+    const double z = abs(t.slipAngle);
+    int c[5];
+    decodeAction(action, c);
+    if ((k == 6 || k == 8) && z > .69 && !r.activeDrift && r.triggerTimer < .060) {
+        // Aim on either side of atan(1.2), the slip threshold in the stock tire model.
+        const double sign = copysign(1., t.slipAngle);
+        const double ds = -sign * t.yawRate - (r.oneSubstepDrift ? 74. : 57.) / max(42., r.bodySpeed);
+        const double expect = z + .088 * ds - .005;
+        double desire = k == 6 ? .893 : .871;
+        if (k == 8 && !r.oneSubstepDrift && z < .83 && ds < 0) desire = .45;
+        double steer = (desire - expect) * sign;
+        c[0] = abs(steer) > .013 ? (steer > 0 ? 2 : 1) : 0;
+        c[2] = 0;
+    }
+    if (k >= 9 && r.driftLifecycleB50 > 0.) {
+        bool fire = r.physicsState == 0 || r.physicsState == 2;
+        if (r.physicsState == 2 && r.driftLifecycleB44 > .017 && r.driftLifecycleB50 > .017) fire = false;
+        if (r.physicsState > 2 && (r.driftLifecycleB50 <= .017 || r.oneSubstepDrift || k == 11)) fire = true;
+        if (fire) { c[1] = 0; c[3] = 0; }
+    }
+    return encodeAction(c);
+}
+
+double miniPotential(const N& b, double weight, double remaining) {
+    auto& e = b.r.env;
+    auto& r = e.v.runtime;
+    double phase = max(0., r.driftLifecycleB44) + min(.5, r.driftLifecycleB50 * 2.);
+    double value = weight * (.48 * phase + min(.32, max(0., r.driftLifecycleB50)) * 1.12);
+    if (r.physicsState == 0 && e.v.state.nitro == 0 && phase < .01) value -= weight * .92;
+    if (r.oneSubstepDrift && abs(b.p.slip) < .957) value += weight * .42;
+    return value * clamp(remaining / 160., 0., 1.);
+}
+
 #endif
 Seq sequence(const N&b){
  Seq a;
@@ -176,6 +218,10 @@ int main(int argc,char**argv){
  if(argc>26)turnK=atof(argv[26]);
  int startPulse=argc>27?atoi(argv[27]):1;
  double pulseRate=argc>28?atof(argv[28]):.85;
+ int stride=argc>33?atoi(argv[33]):0;
+ bool keep=stride>0&&prefix=="-"&&argc>34&&atoi(argv[34]);
+ double timing=argc>35?atof(argv[35]):.6;
+ if(stride<0||stride>32)return 1;
  if(argc>32)windows={atoi(argv[29]),atoi(argv[30]),atoi(argv[31]),atoi(argv[32])};
 #endif
  if(stopTick)stopAt=1.e9;
@@ -187,6 +233,11 @@ int main(int argc,char**argv){
  vector<float> merit(pool.size());
  vector<Plan>plans(pool.size());
  int check=0;
+#ifdef KART_ORDERED
+ vector<int> row(pool.size());
+ iota(row.begin(), row.end(), 0);
+ if(keep)beam[0].group=1;
+#endif
  for(int tick=0;tick<140000;tick+=steps*16){
     int n=beam.size()*branches;
     int left=stopTick?stopTick-(int)beam[0].r.steps:steps;
@@ -194,6 +245,23 @@ int main(int argc,char**argv){
     int activeSteps=min(steps,left);
     for(int i=0;i<n;i++){N&z=pool[i];z=beam[i/branches];z.used=0;}
     for(int j=0;j<activeSteps;j++){
+#ifdef KART_ORDERED
+       // For some alternatives, reuse the parent action distribution. Every
+       // alternative still drives the original simulator with its own keys.
+       if (stride) {
+           if (j % stride == 0) {
+               int rows = 0;
+               for (int i=0; i<n; ++i) {
+                   int k=i%branches;
+                   if (!j || k==0 || k==1 || k==4 || (k==5 && j%4==0)) {
+                       row[i]=rows;
+                       net.norm(&x[rows++*82], pool[i].r.obs);
+                   } else row[i]=row[i-k];
+               }
+               net.run(x.data(),rows,pred.data());
+           }
+       } else
+#endif
        if(cfg.strategy||j%2==0){
            for(int i=0;i<n;i++)net.norm(&x[i*82],pool[i].r.obs);
            net.run(x.data(),n,pred.data());
@@ -201,8 +269,9 @@ int main(int argc,char**argv){
        for(int i=0;i<n;i++){
           N&b=pool[i];if(b.r.outcome)continue;
 #ifdef KART_ORDERED
-          int a=curveKit(b,plans[i],i%branches,j,&pred[i*13]);
+          int a=curveKit(b,plans[i],i%branches,j,&pred[row[i]*13]);
           a=windows.select(b,pickPulse(b,a,i%branches,startPulse,pulseRate),j);
+          if(stride)a=refineKeys(b,a,i%branches);
 #else
           int a=kit(b,plans[i],i%branches,j,&pred[i*13]);
 #endif
@@ -233,6 +302,7 @@ int main(int argc,char**argv){
           double gate=clamp((125.-rem)/80.,0.,1.);
           extra+=gate*turnK*(max(0.,rem)/155.*(b.p.v-70.)-.006*sq(b.p.d)-.21*b.p.d);
         }
+        if(stride)extra+=miniPotential(b,timing,rem);
         b.score+=extra;b.neural+=extra;b.physical+=extra;
         if(b.hits>0){b.score-=4.;b.neural-=4.;b.physical-=4.;}
     }
@@ -254,6 +324,20 @@ int main(int argc,char**argv){
     take([](auto&b){return b.score+.85*(b.physical-b.score);},int(width*(1-varK*.63)));
     take([](auto&b){return b.score+.84*(b.neural-b.score);},int(width*(1-varK*.31)));
     take([](auto&b){return b.score+.65*b.react;},width);
+#ifdef KART_ORDERED
+    if(keep && !beam.empty() && !any_of(beam.begin(),beam.end(),[](auto& z){return z.group;})){
+        for(int i=0;i<n;i+=branches)if(pool[i].group){
+            auto&z=pool[i];
+            if(beam.size()>=static_cast<unsigned>(width)){
+                if(width==1)break;
+                beam.pop_back();
+            }
+            hist.push_back({z.keys,z.used,z.h});beam.push_back(z);
+            beam.back().h=hist.size()-1;
+            break;
+        }
+    }
+#endif
     if(beam.empty()){cerr<<"failure\n";return 1;}
     N&b=beam[0];
     if(b.p.s>=check||b.r.outcome||b.p.s>=stopAt){
