@@ -151,7 +151,7 @@ def evaluate(src, dest, expected=None, teacher=False, workspace=None):
                 test["done"],
                 len(actions),
                 "decisions",
-                test["ms"] * 0.001,
+                f"{test['ms'] / 1000:.3f} s",
                 flush=True,
             )
         temp = folder / "fingering.json"

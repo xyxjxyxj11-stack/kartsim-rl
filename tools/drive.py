@@ -469,6 +469,17 @@ def value_args(a, name, index, source):
         slip = 0.83 if not index else round(rng.uniform(0.16, 1.25), 3)
         frequency = 0.64 if not index else round(rng.uniform(0.25, 1.22), 3)
         argv.extend([0, reserve, slip, 0.14, 1, frequency])
+        if not index:
+            argv.extend([990, 2980, 4264, 6463])
+        elif index % 6:
+            argv.extend(
+                [
+                    rng.randint(900, 1020),
+                    rng.randint(2958, 2998),
+                    rng.randint(4205, 4485),
+                    rng.randint(6448, 6483),
+                ]
+            )
     return list(map(str, argv))
 
 

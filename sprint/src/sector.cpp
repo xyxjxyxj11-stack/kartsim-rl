@@ -87,6 +87,21 @@ int kit(N&b,Plan&plan,int k,int j,float*lg){
 
 #ifdef KART_ORDERED
 #include "curves.hpp"
+// The planner may reserve Exceed for selected corners. The final policy still sees only
+// the 82 Gym observations and emits every command itself, including Exceed.
+struct EnergyWindows {
+ int first=0,firstHairpin=0,second=0,secondHairpin=0;
+ int select(const N&branch,int action,int frames)const{
+    if(!first)return action;
+    const auto&e=branch.r.env;
+    const auto&r=e.v.runtime;
+    const double s=branch.p.s+frames*.016*branch.p.v;
+    const double cut=s<1450?first:s<3440?firstHairpin:s<4860?second:secondHairpin;
+    int keys[5];decodeAction(action,keys);
+    keys[4]=s>=cut&&!e.held.exceed&&r.instantGauge>=e.v.tuning.instAccelGaugeMinUsable&&!r.instantAccelerationActive;
+    return encodeAction(keys);
+ }
+} windows;
 #endif
 Seq sequence(const N&b){
  Seq a;
@@ -161,6 +176,7 @@ int main(int argc,char**argv){
  if(argc>26)turnK=atof(argv[26]);
  int startPulse=argc>27?atoi(argv[27]):1;
  double pulseRate=argc>28?atof(argv[28]):.85;
+ if(argc>32)windows={atoi(argv[29]),atoi(argv[30]),atoi(argv[31]),atoi(argv[32])};
 #endif
  if(stopTick)stopAt=1.e9;
  if(steps<1||steps>32||width<0||width*branches>14000||branches<3||coarse<=0)abort();
@@ -186,7 +202,7 @@ int main(int argc,char**argv){
           N&b=pool[i];if(b.r.outcome)continue;
 #ifdef KART_ORDERED
           int a=curveKit(b,plans[i],i%branches,j,&pred[i*13]);
-          a=pickPulse(b,a,i%branches,startPulse,pulseRate);
+          a=windows.select(b,pickPulse(b,a,i%branches,startPulse,pulseRate),j);
 #else
           int a=kit(b,plans[i],i%branches,j,&pred[i*13]);
 #endif
