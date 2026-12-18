@@ -4,8 +4,9 @@ import json
 import sys
 from pathlib import Path
 
-import distill as d
 import torch
+
+import distill as d
 from edge_eval import evaluate
 
 
@@ -31,6 +32,16 @@ def check(path, repeat, expected):
     path.with_suffix(".report.json").write_text(json.dumps(info, indent=2) + "\n")
 
 
+def fit(src, dst):
+    # Fallback starts from the original checkpoint. A replay error must still
+    # abort the run, even if the optimizer reports a successful fit.
+    try:
+        d.distill(src, 1, dst, 2600, lr=0.006, validate=check, accelerated=True)
+    except d.ImitationError as exc:
+        print(f"Retrying with the original Adam training schedule ({exc})", flush=True)
+        d.distill(src, 1, dst, 12000, validate=check)
+
+
 if __name__ == "__main__":
     torch.set_num_threads(1)
-    d.distill(Path(sys.argv[1]), 1, Path(sys.argv[2]), 12000, validate=check)
+    fit(Path(sys.argv[1]), Path(sys.argv[2]))
