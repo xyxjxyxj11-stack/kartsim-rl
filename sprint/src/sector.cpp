@@ -220,7 +220,8 @@ int main(int argc,char**argv){
  int startPulse=argc>27?atoi(argv[27]):1;
  double pulseRate=argc>28?atof(argv[28]):.85;
  int stride=argc>33?atoi(argv[33]):0;
- bool keep=stride>0&&prefix=="-"&&argc>34&&atoi(argv[34]);
+ // A focused search can also retain the old driver if we replay its own prefix.
+ bool keep=stride>0&&(prefix=="-"||prefix==source)&&argc>34&&atoi(argv[34]);
  double timing=argc>35?atof(argv[35]):.6;
  if(stride<0||stride>32)return 1;
  // Optional steering controller, geometry cost, secondary ranker and previous policy.

@@ -551,16 +551,18 @@ def focus_args(a, name, index, source):
     goal = next(
         (j for j, s in enumerate(windows) if s >= a.from_meter), len(windows) - 1
     )
+    past_last_window = a.from_meter > windows[-1] + max(shifts)
     windows[goal] += shifts[slot]
     args = value_args(a, name, batch, source)
     args[1] = source
     args[5] = str(count)
-    args[6] = str(a.seed + batch * 29)
+    # Past the last activation, changing a distance alone would rerun the same turn.
+    args[6] = str(a.seed + batch * 29 + (slot if past_last_window else 0))
     if not batch and a.planner == "pulse":
         args[13] = "0.55"
     args[29:33] = list(map(str, windows))
     if len(args) > 34:
-        args[34] = "0"
+        args[34] = "1" if a.planner == "curve" else "0"
     return args
 
 
@@ -702,14 +704,18 @@ def search(a, w):
         seconds = measured(name)
         seed_result = seconds
         extra = None
-        if polish:
+        span = 394
+        if polish and focus:
+            # Keep every input before --from-meter fixed during the final search as well.
+            span = min(span, len((S / name).read_bytes().splitlines()) - int(args[5]))
+        if polish and span >= 4:
             refined = name + "-finish"
             # Keep this random stream separate from the route planner.
             extra = [
                 "./finish",
                 name,
                 refined,
-                "394",
+                str(span),
                 str(polish),
                 str(a.seed + 142 + i),
                 "0.033",
@@ -719,6 +725,12 @@ def search(a, w):
             if (S / (refined + ".dat")).exists() and measured(refined) < seconds:
                 name = refined
                 seconds = measured(name)
+        if focus:
+            locked = int(args[5])
+            before = (S / fixed_source).read_bytes().splitlines()[:locked]
+            after = (S / name).read_bytes().splitlines()[:locked]
+            if len(after) != locked or after != before:
+                raise ValueError("检测到指定起点前的输入被改变，已放弃候选")
         row = {
             "run": name,
             "seconds": round(seconds, 3),

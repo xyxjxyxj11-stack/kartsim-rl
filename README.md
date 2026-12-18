@@ -48,6 +48,8 @@ bash kart optimize 1 --planner curve --width 18 --seed 11 --polish 47000
 
 ### 只优化后半程
 
+想重点尝试最后一个弯，可以运行 `bash kart optimize 3 --planner curve --from-meter 6750 --width 55 --polish 6000`。程序会保留当前最快路线，再尝试不同的转向和加速时机。冲线微调也会遵守指定起点，并逐帧检查此前的操作是否相同。
+
 ```bash
 bash kart optimize 7 --from-meter 6388 --width 172 --seed 10871
 ```
