@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# One launcher for macOS or Linux / WSL2.
+set -euo pipefail
+cd "$(dirname "$0")"
+GYM=kartsim-gym
+REV=65e9548a4c1a46f0d2d19cffe46a202bd287a1a8
+URL=https://github.com/daviddwlee84/kartsim-gym.git
+export KARTSIM_GYM_STRICT_UPSTREAM=1
+export OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+export KARTSIM_GYM_MLFLOW=false
+case "${1:-help}" in
+  setup)
+    if ! command -v git >/dev/null || ! command -v uv >/dev/null; then echo '请先装 git 和 uv'; exit 1; fi
+    if [[ ! -d $GYM/.git ]]; then
+      if [[ -e $GYM ]]; then echo 'kartsim-gym 路径已占用，请在干净目录中安装'; exit 1; fi
+      git clone --no-checkout "$URL" "$GYM"
+      git -C "$GYM" checkout --detach "$REV"
+    fi
+    if [[ $(git -C "$GYM" rev-parse HEAD) != "$REV" ]]; then echo "已有 kartsim-gym 版本不符，请在新目录安装 $REV"; exit 1; fi
+    uv sync --project "$GYM" --python 3.13 --locked --no-dev --extra torch
+    "$GYM/.venv/bin/kartsim-gym" setup --tracks village_R01 --native
+    exec "$GYM/.venv/bin/python" -u tools/drive.py verify
+    ;;
+  verify|train|export|search|race|prepare|promote|check)
+    if [[ ! -x $GYM/.venv/bin/python ]]; then echo '请先运行 bash kart setup'; exit 1; fi
+    if [[ $(git -C "$GYM" rev-parse HEAD) != "$REV" ]]; then echo 'kartsim-gym 版本不匹配'; exit 1; fi
+    exec "$GYM/.venv/bin/python" -u tools/drive.py "$@"
+    ;;
+  *)
+    echo 'bash kart setup                  首次下载、编译并核验模型'
+    echo 'bash kart verify                 校验文件与两套模拟器的成绩'
+    echo 'bash kart train 60               从 PPO 最佳权重再练 60 分钟'
+    echo 'bash kart train 60 --init 文件   从自己的检查点继续'
+    echo 'bash kart race [文件]            让指定模型从起点跑两圈'
+    echo 'bash kart export [文件]          输出指法并验证回放'
+    echo 'bash kart search --width 144     继续搜索路线并训练模仿模型'
+    echo 'bash kart promote 文件           验证更快的模型后，手动更新本机最快记录'
+    ;;
+esac

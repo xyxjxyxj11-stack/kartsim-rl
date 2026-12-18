@@ -1,0 +1,17 @@
+{
+  "base": {
+    "seconds": 100.192,
+    "repeat": 2,
+    "method": "base"
+  },
+  "ppo": {
+    "seconds": 100.096,
+    "repeat": 2,
+    "method": "ppo"
+  },
+  "fastest": {
+    "seconds": 99.088,
+    "repeat": 2,
+    "method": "distilled"
+  }
+}

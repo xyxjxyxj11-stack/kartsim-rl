@@ -1,0 +1,72 @@
+# KartSim 原装板车训练
+
+只跑 **练习用卡丁车 V1（practiceV1，kart 0）**，城镇高速公路 `village_R01`，国服标准个人赛，官方起点，两圈。物理步长 16 ms。训练、评估、搜索和回放均在本机执行，无需打开 Codex 或 Claude，也无需大模型 API 密钥。
+
+## 换电脑继续
+
+建议在 macOS 或 Linux 终端运行。Windows 请用 WSL2 的 Ubuntu 终端，在 Linux 主目录里存项目。需要 Git、uv、C++17 编译器。macOS 用 Xcode Command Line Tools。Ubuntu 用 `sudo apt update && sudo apt install -y git build-essential libopenblas-dev`。还未安装 uv 时可按 [uv 安装说明](https://docs.astral.sh/uv/getting-started/installation/) 操作。装好 GitHub CLI 后用有此私有仓库权限的账号登录。
+
+```bash
+gh auth login
+gh repo clone xyxjxyxj11-stack/kartsim-rl
+cd kartsim-rl
+bash kart setup
+bash kart train 60
+```
+
+已有可用的 GitHub 凭据时，可以直接用 `git clone https://github.com/xyxjxyxj11-stack/kartsim-rl.git`。安装命令会拉取固定版本的训练环境和资源、构建原生引擎，然后用两个引擎核验检查点。首次安装需要网络和可用的上游下载地址。后面进入目录运行 `bash kart train 60` 即可再练约一小时。
+
+## 先看哪个文件
+
+| 文件 | 用途 |
+|---|---|
+| [checkpoints/ppo.pt](checkpoints/ppo.pt) | 继续 PPO 训练的默认起点，保留策略、价值网络、归一化统计和原优化器状态 |
+| [checkpoints/fastest.pt](checkpoints/fastest.pt) | 路线搜索后用模仿学习训练的最快策略，可独立从起点驾驶 |
+| [checkpoints/base.pt](checkpoints/base.pt) | 最初通宵训练的 100.192 秒 PPO，供搜索和对照用 |
+| [checkpoints/scores.json](checkpoints/scores.json) | 各模型在训练计时下的实测秒数和控制间隔 |
+| [checkpoints/fastest.actions.json](checkpoints/fastest.actions.json) | 最快模型的离散决策，用于检查复现是否逐步一致 |
+
+`bash kart verify` 会先核验 SHA-256，再让三个网络分别在 C++ 和 JS 中从头比赛。最快策略只看每步的 82 个状态输入。检查程序在赛后比对动作，模型驾驶时不会读取动作文件。两层 256 单元的 Tanh 网络在这条赛道固定起点做过针对性训练，成绩不代表其他赛道、随机出生点或线上排行。
+
+## 两种练法
+
+**继续练 PPO**。用 4 个模拟进程，每个同时跑 32 辆虚拟车。内存紧张时可改为 1 或 2 个进程。
+
+```bash
+bash kart train 60 --workers 4 --threads 2 --seed 12
+```
+
+每次训练新建一个 `runs/ppo-日期-时间/` 目录，里面有 `best.pt`、`last.pt`、`progress.csv` 和内存采样。短时间内没有有效完赛可能只有最后权重。下次要接着某次结果练，指定具体文件，例如将下方的路径替换为那次的目录。
+
+```bash
+bash kart train 60 --init runs/你的训练目录/best.pt
+```
+
+上游的 `--init` 会继承网络及归一化统计，启动一个新的 Adam 和采样过程。换机后可以接着优化已有策略，训练随机流不会逐步还原。中途 Ctrl+C 可以停止，已经落盘的检查点可保留。启动器在训练和搜索子进程运行时约每 5 秒检查内存，低于 25% 时要求停止。macOS 读取 memory_pressure，Linux 读取 MemAvailable，WSL 看到的是虚拟机内存。采样无法保证系统总有 25% 的物理内存空闲。
+
+**继续冲单次最快**。先用基准 PPO 提供动作和价值估计，再以本次最快路线为参考，保留多条候选路径。搜索后，原网络在新路线的状态与决策上做模仿学习，最后检查真实闭环驾驶结果。
+
+```bash
+bash kart search --width 144 --seed 21
+bash kart search --width 448 --seed 24
+```
+
+首次搜索会在本地编译并提取赛车线。宽度越大通常越慢，换一个 seed 可以探索不同路径。候选模型在 `sprint/runs/candidate-*.pt`。每次运行会打印完整文件名。即使新模型没跑快，也不会覆盖已有模型。
+
+## 看成绩、导出指法、保留新纪录
+
+```bash
+bash kart race
+bash kart race checkpoints/ppo.pt
+bash kart export
+```
+
+导出的标准指法写到 `runs/`。导出后使用记录的真实按键重新回放，检查全部事件、自动双喷关闭和完赛时间。网页计时从首帧的 0 开始，比训练计时少 0.016 秒，比较成绩时请统一口径。
+
+确认新纪录后，运行 `bash kart promote 路径/best.pt` 更新本机最快模型。若要单独替换用于 PPO 的权重，运行 `bash kart promote 路径/best.pt --as-ppo`。程序会复验两种引擎的结果，只接受更快的同规则完赛车次。想把本机的新纪录带去另一台电脑，先运行 `bash kart verify`，然后只提交 `checkpoints/` 并推送。另一台电脑在没有本地改动时运行 `git pull --ff-only` 和 `bash kart verify`。不要上传整个游戏目录、虚拟环境、训练日志或任何密钥。只加载自己信任的 PT 权重。
+
+## 版本与来源
+
+- [kartsim-gym](https://github.com/daviddwlee84/kartsim-gym/tree/65e9548a4c1a46f0d2d19cffe46a202bd287a1a8) 使用提交 `65e9548`，用 uv.lock 安装 Python 3.13 和 torch。
+- [KartSim](https://github.com/kbl13350/KartSim/tree/6c631c8ca1c8ad5986823602b1b5da181052a9e4) 使用提交 `6c631c8`，由训练环境安装到本机。游戏资源、卡丁车参数、模拟器源码和二进制均未打包进本仓库。
+- 训练入口见 [tools/drive.py](tools/drive.py)，搜索见 [sprint/src/hybrid.cpp](sprint/src/hybrid.cpp)，模仿训练见 [sprint/src/distill.py](sprint/src/distill.py)。上游未经本项目改动。项目只用于离线研究。
