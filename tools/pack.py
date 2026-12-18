@@ -101,8 +101,19 @@ def digest(path):
     return sha256(path.read_bytes()).hexdigest()
 
 
+REQUIRED = (
+    "base.pt",
+    "ppo.pt",
+    "fastest.pt",
+    "fastest.actions.json",
+    "scores.json",
+    "pace.bin",
+    "value-reference.actions.json",
+)
+
+
 def manifest(folder=DEST):
-    names = ["base.pt", "ppo.pt", "fastest.pt", "fastest.actions.json", "scores.json"]
+    names = REQUIRED
     tmp = folder / "hashes.tmp"
     tmp.write_text("".join(f"{digest(folder / name)}  {name}\n" for name in names))
     tmp.replace(folder / "SHA256SUMS")
@@ -110,7 +121,7 @@ def manifest(folder=DEST):
 
 def verify_files(folder=DEST):
     data = (folder / "SHA256SUMS").read_text().splitlines()
-    if len(data) != 5:
+    if sorted(row.split("  ")[-1] for row in data) != sorted(REQUIRED):
         raise ValueError("检查点文件清单不全")
     for row in data:
         h, name = row.split("  ")

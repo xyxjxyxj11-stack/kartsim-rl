@@ -103,13 +103,14 @@ int control(N&b,int j,int a){
  }
  return encodeAction(c);
 }
+#ifndef KART_SECTOR
 int main(int argc,char**argv){
  if(argc<15)return 1;
  setup("sim/0.kns",16);readCourse("runs/line");net.load("runs/orig.bin");string out=argv[1];
  rep=atoi(argv[2]);int width=atoi(argv[3]),branches=atoi(argv[4]),steps=atoi(argv[5]);gen.seed(atoi(argv[6]));
  double temp=atof(argv[7]);speedK=atof(argv[8]);bonusK=atof(argv[9]);alignK=atof(argv[10]);criticK=atof(argv[11]);
  varK=atof(argv[12]);coarse=atof(argv[13]);expertK=atof(argv[14]);
- string guide=argc>15?argv[15]:"runs/m2"; loadref(guide);
+ string guide=argc>15?argv[15]:"runs/incumbent"; loadref(guide);
  int startAt=argc>16?atoi(argv[16]):0;double stopAt=argc>17?atof(argv[17]):endS+100.;
  int manual=argc>18?atoi(argv[18]):max(3,branches/2);
  if(steps<1||steps>32||width<1||width*branches>18900||rep<1||rep>2)abort();
@@ -171,3 +172,5 @@ int main(int argc,char**argv){
     if(b.r.outcome||b.p.s>=stopAt){save(out,b);cerr<<"FINAL "<<b.r.env.raceMs<<"\n";return 0;}
  }
 }
+
+#endif

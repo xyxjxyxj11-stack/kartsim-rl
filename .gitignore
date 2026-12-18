@@ -31,3 +31,10 @@
 !/checkpoints/fastest.actions.json
 !/checkpoints/scores.json
 !/checkpoints/SHA256SUMS
+!/checkpoints/pace.bin
+!/checkpoints/value-reference.actions.json
+!/sprint/src/pace.hpp
+!/sprint/src/sector.cpp
+!/sprint/src/dataset.cpp
+!/sprint/src/learn_value.py
+!/sprint/src/relay.py

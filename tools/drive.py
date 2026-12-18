@@ -5,6 +5,7 @@ import datetime
 import json
 import os
 import platform
+import random
 import re
 import shutil
 import signal
@@ -245,11 +246,16 @@ def prepare(w):
     src = S / "src"
     build = [
         n
-        for n in ("trace", "hybrid", "policy")
+        for n in ("trace", "hybrid", "sector", "dataset")
         if not (S / n).exists()
         or max(
             p.stat().st_mtime
-            for p in [*src.glob("*.hpp"), src / (n + ".cpp"), S / "build.sh"]
+            for p in [
+                *src.glob("*.hpp"),
+                src / (n + ".cpp"),
+                src / "hybrid.cpp",
+                S / "build.sh",
+            ]
         )
         > (S / n).stat().st_mtime
     ]
@@ -257,11 +263,11 @@ def prepare(w):
         subprocess.run(["bash", "build.sh", *build], cwd=S, check=True)
     subprocess.run([PY, "src/export.py", BASE, "runs/orig.bin"], cwd=S, check=True)
 
-    def trace_to(name, seq):
+    def trace_to(name, seq, mode="ppo"):
         (runs / name).write_text("".join(f"{a}\n" for a in seq))
         with (runs / (name + ".dat")).open("w") as f:
             subprocess.run(
-                ["./trace", "sim/0.kns", "16", "ppo"],
+                ["./trace", "sim/0.kns", "16", mode],
                 cwd=S,
                 stdout=f,
                 text=True,
@@ -277,57 +283,171 @@ def prepare(w):
             cwd=S,
             check=True,
         )
-    data = json.loads((DEST / "fastest.actions.json").read_text())
-    if data["repeat"] == 2:
-        trace_to("incumbent", data["actions"])
-    elif data["repeat"] == 1:
-        (runs / "incumbent").write_text("".join(f"{a}\n" for a in data["actions"]))
-        with (runs / "incumbent.dat").open("w") as f:
-            subprocess.run(
-                ["./trace", "sim/0.kns", "16", "one"],
-                cwd=S,
-                stdout=f,
-                text=True,
-                input=(runs / "incumbent").read_text(),
-                check=True,
-            )
-    else:
-        raise ValueError("操作频率不支持")
+    for name, file in [
+        ("incumbent", "fastest.actions.json"),
+        ("pace-reference", "value-reference.actions.json"),
+    ]:
+        data = json.loads((DEST / file).read_text())
+        if (
+            data["repeat"] not in (1, 2)
+            or data["config"]["kart"] != 0
+            or data["track"] != TRACK
+        ):
+            raise ValueError("参考路线的车辆、地图或控制频率不匹配")
+        trace_to(name, data["actions"], "pair" if data["repeat"] == 2 else "one")
+    if not (runs / "reference").is_file():
+        r, _ = timed(BASE, w, verify_files()["base"]["seconds"])
+        trace_to("reference", r.actions)
 
 
-def search(a, w):
-    if not 8 <= a.width <= 1500:
-        raise ValueError("width 可选范围 8 到 1500")
-    prepare(w)
-    name = "runs/candidate-" + stamp()
-    args = [
-        "./hybrid",
+def value_args(a, name, index, source):
+    if a.width > 1300:
+        raise ValueError("路线评估模式的宽度上限为 1300")
+    if a.value.stat().st_size != 224260:
+        raise ValueError("路线评估网络文件格式不符")
+    rng = random.Random(a.seed + index)
+    params = [10, 14, 2, 3.3, 0.91, 0.69, 0.8, 0.45, 0.46, 0.85, 0.24]
+    weight = 0.75
+    pressure = 1.0
+    if index:
+        params = [
+            10,
+            rng.choice([12, 14, 16, 18]),
+            rng.choice([0, 1, 2, 2]),
+            round(rng.uniform(2.6, 4.3), 2),
+            0.86,
+            0.66,
+            0.76,
+            0.44,
+            0.47,
+            0.9,
+            0.25,
+        ]
+        weight = round(rng.uniform(0.42, 0.86), 2)
+        pressure = round(rng.uniform(0.84, 1.21), 2)
+    argv = [
+        "./sector",
+        "-",
+        source,
         name,
-        "2",
-        str(a.width),
-        "10",
-        "8",
-        str(a.seed),
-        "3.1",
-        ".86",
-        ".65",
-        ".68",
-        ".46",
-        ".45",
-        "1",
-        ".3",
-        "runs/incumbent",
+        7100,
+        -1,
+        a.seed + index,
+        a.width,
+        *params,
+        a.value.resolve(),
+        weight,
+        pressure,
+        "runs/pace-reference",
     ]
-    print("开始搜索", " ".join(args))
-    guarded(args, S, S / (name + ".memory"))
-    print("搜索结束，开始模仿训练")
+    return list(map(str, argv))
+
+
+def fit_value(a, w):
+    if not 1 <= a.batches <= 5000:
+        raise ValueError("batches 参数超出范围")
+    prepare(w)
+    name = "runs/value-" + stamp()
     guarded(
-        [PY, "-u", "src/distill.py", name, "2", name + ".pt"],
+        [
+            "./dataset",
+            "runs/pace-reference",
+            name + ".data",
+            str(a.seed),
+            str(a.batches),
+            "runs/reference",
+            "runs/pace-reference",
+        ],
+        S,
+        S / (name + ".memory"),
+    )
+    guarded(
+        [
+            PY,
+            "-u",
+            "src/learn_value.py",
+            name + ".bin",
+            name + ".data",
+            "--epochs",
+            str(a.epochs),
+        ],
+        S,
+        S / (name + ".fit-memory"),
+    )
+    print("新网络已保存，试跑命令为 bash kart search --value sprint/" + name + ".bin")
+
+
+def fit_driver(name, repeat):
+    guarded(
+        [PY, "-u", "src/distill.py", name, str(repeat), name + ".pt", "7200"],
         S,
         S / (name + ".fit-memory"),
     )
     print("双引擎复验通过", S / (name + ".pt"))
     print("仅在确认更快后升级本地记录，可运行 bash kart promote sprint/" + name + ".pt")
+
+
+def search(a, w):
+    if not 8 <= a.width <= 1300:
+        raise ValueError("width 可选范围 8 到 1300")
+    if not 1 <= a.rounds <= 5000:
+        raise ValueError("轮数应在 1 到 5000 之间")
+    prepare(w)
+    repeat = 2 if a.planner == "hybrid" else 1
+    record = verify_files()["fastest"]["seconds"]
+    prefix = "runs/experiment-" + stamp()
+    source = "runs/incumbent"
+    best_name = None
+    for i in range(a.rounds):
+        name = prefix + f"-{i + 1:03d}"
+        if a.planner == "hybrid":
+            args = [
+                "./hybrid",
+                name,
+                "2",
+                str(a.width),
+                "10",
+                "8",
+                str(a.seed + i),
+                "3.1",
+                ".86",
+                ".65",
+                ".68",
+                ".46",
+                ".45",
+                "1",
+                ".3",
+                source,
+            ]
+        else:
+            args = value_args(a, name, i, source)
+        print(f"第 {i + 1}/{a.rounds} 轮", " ".join(args))
+        guarded(args, S, S / (name + ".memory"))
+        line = (S / (name + ".dat")).read_text().splitlines()[-1]
+        seconds = float(line.split()[0]) * 0.001
+        row = {
+            "run": name,
+            "seconds": round(seconds, 3),
+            "args": args,
+            "verified": False,
+        }
+        print(f"本轮搜索 {seconds:.3f} s，原纪录 {record:.3f} s")
+        if a.task == "search" or seconds < record - 0.00001:
+            fit_driver(name, repeat)
+            row["verified"] = True
+            if seconds < record - 0.00001:
+                record = seconds
+                best_name = name
+                source = name
+                print(f"新纪录 {record:.3f} s")
+        with (S / (prefix + ".jsonl")).open("a") as log:
+            log.write(json.dumps(row) + "\n")
+        if a.task == "optimize" and record <= a.target:
+            print(f"已满足本次设定的计时目标 {a.target:.3f} s")
+            break
+    if a.task == "optimize":
+        path = (S / (best_name + ".pt")) if best_name else FAST
+        print(f"本次最佳 {record:.3f} s，模型位于 {path}")
 
 
 def main():
@@ -349,9 +469,21 @@ def main():
     d.add_argument("--threads", type=int, default=2)
     d.add_argument("--seed", type=int, default=11)
     d.add_argument("--child", type=Path, help=argparse.SUPPRESS)
-    d = sub.add_parser("search")
-    d.add_argument("--width", type=int, default=144)
-    d.add_argument("--seed", type=int, default=21)
+    for name in ["search", "optimize"]:
+        d = sub.add_parser(name)
+        if name == "optimize":
+            d.add_argument("rounds", type=int, nargs="?", default=5)
+            d.add_argument("--target", type=float, default=96.7)
+        else:
+            d.set_defaults(rounds=1)
+        d.add_argument("--width", type=int, default=144)
+        d.add_argument("--seed", type=int, default=11)
+        d.add_argument("--planner", choices=["value", "hybrid"], default="value")
+        d.add_argument("--value", type=Path, default=DEST / "pace.bin")
+    d = sub.add_parser("fit-value")
+    d.add_argument("--seed", type=int, default=81)
+    d.add_argument("--batches", type=int, default=128)
+    d.add_argument("--epochs", type=int, default=72)
     a = p.parse_args()
     torch.set_num_threads(2)
     verify_files()
@@ -363,7 +495,9 @@ def main():
         verify(w)
     if a.task == "prepare":
         prepare(w)
-    if a.task == "search":
+    if a.task == "fit-value":
+        fit_value(a, w)
+    if a.task in ("search", "optimize"):
         search(a, w)
     if a.task == "export":
         export(w, a.model)

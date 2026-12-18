@@ -16,6 +16,16 @@ bash kart train 60
 
 已有可用的 GitHub 凭据时，可以直接用 `git clone https://github.com/xyxjxyxj11-stack/kartsim-rl.git`。安装命令会拉取固定版本的训练环境和资源、构建原生引擎，然后用两个引擎核验检查点。首次安装需要网络和可用的上游下载地址。后面进入目录运行 `bash kart train 60` 即可再练约一小时。
 
+## 只想冲纪录
+
+安装好之后运行以下命令。它会在本机试五轮，每轮探索不同的按键和路线，遇到更快的成绩才做模仿训练。全程不需要对话模型或网络 API。默认在单次任务中运行，关掉终端或按 Ctrl+C 会中断任务。
+
+```bash
+bash kart optimize 5 --width 144 --seed 11
+```
+
+若想继续探索更大范围，把宽度逐步提高到 448，或者换一个 seed。每次会打印最佳模型路径，实验过程保存在 `sprint/runs/`。已有成绩和 GitHub 上的文件不会被自动替换。记录的批次达到 96.700 秒时提前结束，该数值是对照用的本地目标。所有分段估算、路线搜索和验证均使用练习车，未经第三方榜单认证。
+
 ## 先看哪个文件
 
 | 文件 | 用途 |
@@ -44,7 +54,7 @@ bash kart train 60 --init runs/你的训练目录/best.pt
 
 上游的 `--init` 会继承网络及归一化统计，启动一个新的 Adam 和采样过程。换机后可以接着优化已有策略，训练随机流不会逐步还原。中途 Ctrl+C 可以停止，已经落盘的检查点可保留。启动器在训练和搜索子进程运行时约每 5 秒检查内存，低于 25% 时要求停止。macOS 读取 memory_pressure，Linux 读取 MemAvailable，WSL 看到的是虚拟机内存。采样无法保证系统总有 25% 的物理内存空闲。
 
-**继续冲单次最快**。先用基准 PPO 提供动作和价值估计，再以本次最快路线为参考，保留多条候选路径。搜索后，原网络在新路线的状态与决策上做模仿学习，最后检查真实闭环驾驶结果。
+**继续冲单次最快**。先用基准 PPO 提供动作和价值估计，再以本次最快路线为参考，保留多条候选路径。默认每 16 毫秒决策一次。单独的路线评估网络会预测稍后一段路能追回或损失多少距离，辅助筛选按键。搜索后，原网络在新路线的状态与决策上做模仿学习，最后检查真实闭环驾驶结果。
 
 ```bash
 bash kart search --width 144 --seed 21
@@ -52,6 +62,12 @@ bash kart search --width 448 --seed 24
 ```
 
 首次搜索会在本地编译并提取赛车线。宽度越大通常越慢，换一个 seed 可以探索不同路径。候选模型在 `sprint/runs/candidate-*.pt`。每次运行会打印完整文件名。即使新模型没跑快，也不会覆盖已有模型。
+
+### 再训练路线评估网络
+
+`bash kart fit-value` 会从基准 PPO 和一条固定板车路线采样，模拟不同的漂移、转向与加速，记录接下来约 0.5 到 2.6 秒的进度，训练一个 96 输入、两层 192 单元、单输出的网络。这个网络只在离线搜索时使用。命令会打印试用新网络的完整路径。第一次可用 `bash kart fit-value --batches 12 --epochs 5` 快速测试流程，再使用默认参数进行正式训练。新网络要用完整比赛才能判断是否更快。
+
+`checkpoints/pace.bin` 保存本次搜索的评估网络，`checkpoints/value-reference.actions.json` 是用于比较的固定动作序列。若想对照原先的 32 毫秒决策方案，使用 `bash kart search --planner hybrid` 即可。
 
 ## 看成绩、导出指法、保留新纪录
 
@@ -69,4 +85,4 @@ bash kart export
 
 - [kartsim-gym](https://github.com/daviddwlee84/kartsim-gym/tree/65e9548a4c1a46f0d2d19cffe46a202bd287a1a8) 使用提交 `65e9548`，用 uv.lock 安装 Python 3.13 和 torch。
 - [KartSim](https://github.com/kbl13350/KartSim/tree/6c631c8ca1c8ad5986823602b1b5da181052a9e4) 使用提交 `6c631c8`，由训练环境安装到本机。游戏资源、卡丁车参数、模拟器源码和二进制均未打包进本仓库。
-- 训练入口见 [tools/drive.py](tools/drive.py)，搜索见 [sprint/src/hybrid.cpp](sprint/src/hybrid.cpp)，模仿训练见 [sprint/src/distill.py](sprint/src/distill.py)。上游未经本项目改动。项目只用于离线研究。
+- 训练入口见 [tools/drive.py](tools/drive.py)，逐帧搜索见 [sprint/src/sector.cpp](sprint/src/sector.cpp)，辅助网络训练见 [sprint/src/learn_value.py](sprint/src/learn_value.py)，模仿训练见 [sprint/src/distill.py](sprint/src/distill.py)。上游未经本项目改动。项目只用于离线研究。

@@ -79,7 +79,7 @@ def check(path, repeat, expected=None, ksv=False):
     )
 
 
-def distill(src, repeat, dst, iters=5000, lr=0.005, seed=0):
+def distill(src, repeat, dst, iters=7200, lr=0.005, seed=0):
     t = time.monotonic()
     torch.manual_seed(seed)
     model, c = ppo.load(initial)
@@ -112,12 +112,12 @@ def distill(src, repeat, dst, iters=5000, lr=0.005, seed=0):
         if i % 10 == 0:
             n = int((gap.max(1).values >= 1).sum())
             m = 1 - float(gap.max().detach())
-            if i % 200 == 0 or m >= 0.20:
+            if i % 200 == 0 or m >= (0.20 if i < 3600 else 0.04):
                 print(
                     f"{src} step {i} incorrect {n} worst gap {m:.4f} time {time.monotonic() - t:.1f}",
                     flush=True,
                 )
-            if m >= 0.20:
+            if m >= (0.20 if i < 3600 else 0.04):
                 break
             best = min(best, n)
         loss = gap.relu().square().sum() / len(x)
