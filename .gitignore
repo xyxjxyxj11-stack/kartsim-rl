@@ -52,3 +52,4 @@
 !/sprint/src/corner.hpp
 !/checkpoints/pace-paired.bin
 !/sprint/src/finish.cpp
+!/sprint/src/learn_pairs.py

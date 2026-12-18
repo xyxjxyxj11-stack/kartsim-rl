@@ -520,7 +520,7 @@ def value_args(a, name, index, source):
         argv.extend(
             [
                 *features,
-                DEST / "pace-paired.bin",
+                (a.paired_value or (DEST / "pace-paired.bin")).resolve(),
                 student_mix,
                 "runs/previous-driver.bin",
                 1,
@@ -569,6 +569,8 @@ def focus_args(a, name, index, source):
 def fit_value(a, w):
     if not 1 <= a.batches <= 5000 or not 1 <= a.epochs <= 5000:
         raise ValueError("batches 和 epochs 的可用范围是 1 到 5000")
+    if a.paired:
+        a.from_best = True
     prepare(w, follow=a.from_best)
     name = "runs/value-" + stamp()
     if a.from_best:
@@ -605,12 +607,22 @@ def fit_value(a, w):
             "runs/pace-reference",
         ]
         options = []
+    if a.paired:
+        command.append("--paired")
+        options = [
+            "--initial",
+            DEST / "pace-paired.bin",
+            "--seed",
+            str(a.seed),
+            "--batches",
+            str(a.batches),
+        ]
     guarded(command, S, S / (name + ".memory"))
     guarded(
         [
             PY,
             "-u",
-            "src/learn_value.py",
+            "src/learn_pairs.py" if a.paired else "src/learn_value.py",
             name + ".bin",
             name + ".data",
             "--epochs",
@@ -620,6 +632,11 @@ def fit_value(a, w):
         S,
         S / (name + ".fit-memory"),
     )
+    if a.paired:
+        print(
+            f"可用 bash kart optimize 3 --planner curve --paired-value sprint/{name}.bin 比较完整用时"
+        )
+        return
     mode = "optimize 3" if a.from_best else "search"
     print(
         f"新评分网络已保存，可用 bash kart {mode} --value sprint/{name}.bin 比较完整用时"
@@ -642,6 +659,12 @@ def fit_driver(name, repeat, pulse=False):
 
 
 def search(a, w):
+    if a.paired_value and (
+        a.planner != "curve"
+        or not a.paired_value.is_file()
+        or a.paired_value.stat().st_size != 224260
+    ):
+        raise ValueError("配对评分网络仅适用于 curve 模式，必须指定有效的网络文件")
     if not 8 <= a.width <= 1300:
         raise ValueError("width 可选范围 8 到 1300")
     if not 1 <= a.rounds <= 5000:
@@ -879,6 +902,7 @@ def main():
             choices=["pulse", "curve", "value", "hybrid"],
             default="pulse" if name == "optimize" else "value",
         )
+        d.add_argument("--paired-value", type=Path, help="指定 curve 的第二个评分网络")
         d.add_argument("--value", type=Path, default=DEST / "pace.bin")
     d = sub.add_parser("sectors")
     d.add_argument("--workers", type=int, default=min(4, os.cpu_count() or 1))
@@ -890,6 +914,9 @@ def main():
     d.add_argument("--value", type=Path, default=DEST / "pace.bin")
     d.add_argument("--resume", type=Path)
     d = sub.add_parser("fit-value")
+    d.add_argument(
+        "--paired", action="store_true", help="从当前最快的板车路线学习给四种操作排序"
+    )
     d.add_argument(
         "--from-best",
         action="store_true",

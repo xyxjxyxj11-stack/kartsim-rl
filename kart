@@ -38,6 +38,7 @@ case "${1:-help}" in
     echo 'bash kart sectors                分段搜索两圈，支持中断后继续'
     echo 'bash kart fit-value              训练一个新的路线评估网络'
     echo 'bash kart fit-value --from-best  从最快路线出发练习不同按键'
+    echo 'bash kart fit-value --paired     练习在相同车况下给四种操作排序'
     echo 'bash kart promote 文件           验证更快的模型后，手动更新本机最快记录'
     ;;
 esac

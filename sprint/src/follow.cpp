@@ -69,7 +69,7 @@ int recorded(ofstream& out, vector<N>& states) {
 
 // Draw small groups from the same on-policy state, then perturb the controls.
 // A local search of each variant supplies four targets with different lookahead.
-int alternatives(ofstream& out, const vector<N>& bank, int rounds) {
+int alternatives(ofstream& out, const vector<N>& bank, int rounds, bool paired) {
     constexpr int W = 5, K = 7, T = 12, Cap = Batch * W * K;
     if (bank.empty()) throw runtime_error("No practice states");
     cfg.branches = K; cfg.steps = T;
@@ -85,12 +85,15 @@ int alternatives(ofstream& out, const vector<N>& bank, int rounds) {
     auto start = chrono::steady_clock::now();
     for (int round = 0; round < rounds; ++round) {
         Sample rows[Batch]{};
+        int initialTick[Batch]{};
+        bool invalid[Batch]{};
         double position[Batch]{};
         double stamp[Batch]{};
         cfg.strategy = 1; cfg.temp = 2.2 + uniform()*2.8;
         int perturb = gen() % (round%2 ? 20 : 9);
         for (int i = 0; i < Batch; ++i)
             pool[i] = i%4 == 0 ? bank[gen()%bank.size()] : pool[i-i%4];
+        for (int i = 0; i < Batch; ++i) initialTick[i] = int(pool[i].r.steps);
         for (int t = 0; t < perturb; ++t) {
             policies(Batch);
             for (int i = 0; i < Batch; ++i) {
@@ -107,8 +110,10 @@ int alternatives(ofstream& out, const vector<N>& bank, int rounds) {
         }
         for (int i = 0; i < Batch; ++i) {
             auto& b = pool[i];
-            if (b.hits || b.r.outcome || abs(b.p.heading) > .6 || abs(b.p.d) > 26)
+            if (b.hits || b.r.outcome || abs(b.p.heading) > .6 || abs(b.p.d) > 26) {
+                invalid[i] = true;
                 b = bank[gen()%bank.size()];
+            }
         }
         pace.predict(pool.data(), Batch, q.data());
         for (int i = 0; i < Batch; ++i) {
@@ -116,6 +121,11 @@ int alternatives(ofstream& out, const vector<N>& bank, int rounds) {
             position[i] = clockAt(pool[i].p.s);
             stamp[i] = pool[i].r.env.now;
             describe(rows[i], pool[i], q[i]);
+            // Optional diagnostic columns. The training inputs never include the clock.
+            if (paired) {
+                rows[i].meta[6] = float(initialTick[i]);
+                rows[i].meta[7] = invalid[i] ? -1.f : 1.f;
+            }
         }
         cfg.strategy = round%4 == 0 ? 2 : 3;
         cfg.temp = 2.65 + uniform()*1.3;
@@ -194,8 +204,9 @@ int alternatives(ofstream& out, const vector<N>& bank, int rounds) {
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 7) {
-        cerr << "follow output seed batches value-network ordered-actions regular-actions\n";
+    bool paired = argc == 8 && string(argv[7]) == "--paired";
+    if (argc != 7 && !paired) {
+        cerr << "follow output seed batches value-network ordered-actions regular-actions [--paired]\n";
         return 2;
     }
     int rounds = atoi(argv[3]);
@@ -221,7 +232,7 @@ int main(int argc, char** argv) {
                 if (b.p.s > 3 && b.p.s < endS-180 && gen()%6 == 0) bank.push_back(b);
         }
     }
-    int m = alternatives(out, bank, rounds);
+    int m = alternatives(out, bank, rounds, paired);
     out.close();
     cout << n << " recorded samples and " << m << " simulated alternatives\n";
 }
