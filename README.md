@@ -2,19 +2,24 @@
 
 只跑 **练习用卡丁车 V1（practiceV1，kart 0）**，城镇高速公路 `village_R01`，国服标准个人赛，官方起点，两圈。物理步长 16 ms。训练、评估、搜索和回放均在本机执行，无需打开 Codex 或 Claude，也无需大模型 API 密钥。
 
-## 换电脑继续
+## 下载与运行
 
-已在 Apple 芯片的 Mac 上验证安装与续训。也可尝试 Linux 或 Windows 的 WSL2 Ubuntu，项目放在 Linux 主目录，这两种系统尚未实机测试。需要 Git、uv、C++17 编译器。macOS 用 Xcode Command Line Tools。Ubuntu 用 `sudo apt update && sudo apt install -y git build-essential libopenblas-dev`。还未安装 uv 时可按 [uv 安装说明](https://docs.astral.sh/uv/getting-started/installation/) 操作。装好 GitHub CLI 后用有此私有仓库权限的账号登录。
+已在 Apple 芯片的 Mac 上验证安装与续训。也可尝试 Linux 或 Windows 的 WSL2 Ubuntu，项目放在 Linux 主目录，这两种系统尚未实机测试。需要 Git、uv、C++17 编译器。macOS 用 Xcode Command Line Tools。Ubuntu 用 `sudo apt update && sudo apt install -y git build-essential libopenblas-dev`。还未安装 uv 时可按 [uv 安装说明](https://docs.astral.sh/uv/getting-started/installation/) 操作。仓库公开，下载无需登录。
 
 ```bash
-gh auth login
-gh repo clone xyxjxyxj11-stack/kartsim-rl
+git clone https://github.com/xyxjxyxj11-stack/kartsim-rl.git
 cd kartsim-rl
 bash kart setup
 bash kart race
 ```
 
-已有可用的 GitHub 凭据时，可以直接用 `git clone https://github.com/xyxjxyxj11-stack/kartsim-rl.git`。安装命令会拉取固定版本的训练环境和资源、构建原生引擎，然后用两个引擎核验检查点。首次安装需要网络和可用的上游下载地址。后面进入目录运行 `bash kart train 60` 即可再练约一小时。
+安装命令会拉取固定版本的训练环境和资源、构建原生引擎，然后用两个引擎核验检查点。首次安装需要网络和可用的上游下载地址。后面进入目录运行 `bash kart train 60` 即可再练约一小时。
+
+### 如何比较成绩
+
+查看 [各模型实测用时](checkpoints/scores.json) 中的 `pulse.seconds`，单位为秒。这里采用从起点执行的总帧数乘以帧长，按键回放文件内的时间戳从零开始，最后一帧会少 16 毫秒。
+
+本项目只记录练习车 V1 的本地实测成绩。[社区无改成绩表](https://github.com/AnxietyYoungPoet/AI-Human-KartRider-Records#城镇高速公路) 收录了其他车型，跨车型比较请注明车辆。当前使用的 [KartSim 选车规则](https://github.com/kbl13350/KartSim/blob/6c631c8ca1c8ad5986823602b1b5da181052a9e4/client/src/timeattack/ai-run-selection.ts) 要求正数车辆 ID 且排除系统车，练习车 ID 为 0。这里没有线上榜单认证。
 
 ## 只想冲纪录
 
@@ -24,7 +29,7 @@ bash kart race
 bash kart optimize 5 --width 144 --seed 11
 ```
 
-若想继续探索更大范围，把宽度逐步提高到 448，或者换一个 seed。每次会打印最佳模型路径，实验过程保存在 `sprint/runs/`。已有成绩和 GitHub 上的文件不会被自动替换。记录的批次达到 96.700 秒时提前结束，该数值是对照用的本地目标。所有分段估算、路线搜索和验证均使用练习车，未经第三方榜单认证。
+若想继续探索更大范围，把宽度逐步提高到 448，或者换一个 seed。每次会打印最佳模型路径，实验过程保存在 `sprint/runs/`。已有成绩和 GitHub 上的文件不会被自动替换。默认跑完指定轮数。设置 `--target 88.96` 后，本轮结束时若最佳成绩不超过 88.96 秒就会提前停止。这个数字仅用来举例，不能据此判定车辆极限或排名。
 
 ### 比较弯道走线
 

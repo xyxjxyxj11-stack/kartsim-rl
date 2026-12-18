@@ -773,7 +773,7 @@ def search(a, w):
                 print(f"新纪录 {record:.3f} s")
         with (S / (prefix + ".jsonl")).open("a") as log:
             log.write(json.dumps(row) + "\n")
-        if a.task == "optimize" and record <= a.target:
+        if a.task == "optimize" and a.target is not None and record <= a.target:
             print(f"已满足本次设定的计时目标 {a.target:.3f} s")
             break
     if a.task == "optimize":
@@ -880,7 +880,11 @@ def main():
         d = sub.add_parser(name)
         if name == "optimize":
             d.add_argument("rounds", type=int, nargs="?", default=5)
-            d.add_argument("--target", type=float, default=96.7)
+            d.add_argument(
+                "--target",
+                type=float,
+                help="本轮结束时达到指定秒数则提前停止，默认跑完指定轮数",
+            )
             d.add_argument(
                 "--polish",
                 type=int,
