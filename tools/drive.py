@@ -494,6 +494,39 @@ def value_args(a, name, index, source):
     return list(map(str, argv))
 
 
+def focus_args(a, name, index, source):
+    """Compare activation points with a shared prefix, model, seed and search width."""
+    import numpy as np
+
+    sys.path.insert(0, str(S / "src"))
+    try:
+        from split import measure
+    finally:
+        sys.path.pop(0)
+    traces = np.loadtxt(S / (source + ".dat"))
+    line = np.loadtxt(S / "runs/line")
+    distance = measure(traces, line)[:, 0]
+    count = int(np.searchsorted(distance, a.from_meter))
+    # Seven different activation distances, then change seed and proposal settings.
+    shifts = [0, -34, 18, 30, -14, 10, 40]
+    batch, slot = divmod(index, len(shifts))
+    windows = [973, 2980, 4312, 6466]
+    goal = next(
+        (j for j, s in enumerate(windows) if s >= a.from_meter), len(windows) - 1
+    )
+    windows[goal] += shifts[slot]
+    args = value_args(a, name, batch, source)
+    args[1] = source
+    args[5] = str(count)
+    args[6] = str(a.seed + batch * 29)
+    if not batch:
+        args[13] = "0.55"
+    args[29:33] = list(map(str, windows))
+    if len(args) > 34:
+        args[34] = "0"
+    return args
+
+
 def fit_value(a, w):
     if not 1 <= a.batches <= 5000 or not 1 <= a.epochs <= 5000:
         raise ValueError("batches 和 epochs 的可用范围是 1 到 5000")
@@ -574,6 +607,9 @@ def search(a, w):
         raise ValueError("width 可选范围 8 到 1300")
     if not 1 <= a.rounds <= 5000:
         raise ValueError("轮数应在 1 到 5000 之间")
+    focus = getattr(a, "from_meter", 0)
+    if focus and (a.planner != "pulse" or not 1 <= focus <= 6900):
+        raise ValueError("指定位置优化仅支持 pulse 模式，起点需在 1 到 6900 米之间")
     prepare(w)
     repeat = 2 if a.planner == "hybrid" else 1
     pulse = a.planner == "pulse"
@@ -583,7 +619,11 @@ def search(a, w):
     best_name = None
     for i in range(a.rounds):
         name = prefix + f"-{i + 1:03d}"
-        if a.planner == "hybrid":
+        if focus:
+            if i % 7 == 0:
+                fixed_source = source
+            args = focus_args(a, name, i, fixed_source)
+        elif a.planner == "hybrid":
             args = [
                 "./hybrid",
                 name,
@@ -733,6 +773,12 @@ def main():
         if name == "optimize":
             d.add_argument("rounds", type=int, nargs="?", default=5)
             d.add_argument("--target", type=float, default=96.7)
+            d.add_argument(
+                "--from-meter",
+                type=int,
+                default=0,
+                help="沿用当前最佳模型的前段按键，从指定米数开始尝试不同加速时机",
+            )
         else:
             d.set_defaults(rounds=1)
         d.add_argument("--width", type=int, default=144)
