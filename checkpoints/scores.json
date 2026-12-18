@@ -10,7 +10,7 @@
     "method": "ppo"
   },
   "fastest": {
-    "seconds": 99.088,
+    "seconds": 98.944,
     "repeat": 2,
     "method": "distilled"
   }
