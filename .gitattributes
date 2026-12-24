@@ -2,3 +2,6 @@
 *.pt binary
 
 *.bin binary
+records/inputs/*.txt text eol=lf linguist-generated=true
+records/mine-splits.csv text eol=lf
+checkpoints/*.json text eol=lf linguist-generated=true
