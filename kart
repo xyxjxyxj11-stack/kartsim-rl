@@ -9,6 +9,10 @@ export KARTSIM_GYM_STRICT_UPSTREAM=1
 export OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
 export KARTSIM_GYM_MLFLOW=false
 case "${1:-help}" in
+  records)
+    shift
+    exec python3 -B tools/records.py "$@"
+    ;;
   setup)
     if ! command -v git >/dev/null || ! command -v uv >/dev/null; then echo '请先装 git 和 uv'; exit 1; fi
     if [[ ! -d $GYM/.git ]]; then
@@ -27,6 +31,10 @@ case "${1:-help}" in
     exec "$GYM/.venv/bin/python" -u tools/drive.py "$@"
     ;;
   *)
+    echo 'bash kart records                离线核对全部按键记录与矿山分段，只需 Python 3'
+    echo 'bash kart records export ID      生成指定记录的标准指法 JSON'
+    echo 'bash kart records splits         对比两趟矿山逐门用时'
+    echo 'bash kart records replay ID      用本地场景和原生引擎复跑指定记录'
     echo 'bash kart setup                  首次下载、编译并核验模型'
     echo 'bash kart verify                 校验文件与两套模拟器的成绩'
     echo 'bash kart train 60               从 PPO 最佳权重再练 60 分钟'

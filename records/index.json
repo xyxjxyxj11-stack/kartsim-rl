@@ -1,0 +1,217 @@
+{
+  "version": 1,
+  "upstream": "6c631c8ca1c8ad5986823602b1b5da181052a9e4",
+  "resource": "p3553",
+  "region": "国服",
+  "speed": 7,
+  "start_slot": 0,
+  "runs": [
+    {
+      "id": "practice",
+      "track": "village_R01",
+      "kart": 0,
+      "kind": "practice-policy",
+      "tick_ms": 16,
+      "ticks": 5982,
+      "finish_ms": 95712,
+      "laps_ms": [
+        48592,
+        47120
+      ],
+      "gates": 123,
+      "events": 3382,
+      "pulses": 84,
+      "boost_taps": 28,
+      "trace_sha256": "5bdc42ed2f5f3a73d732b4a00fda09cdc2a20bfd19c8c277d4447dbb46ee092b",
+      "actions_sha256": "c2bb7ec64e3deb37cea18bd114d9a1717d51afe2bff78ae38d52f76521c28015",
+      "edges_sha256": "2f792be5237026404dda565c553e5d86a68a7f16c59d0cdf907a5c06f2059c27",
+      "scene_sha256": "642e84f4bc50d2d5292295b91eceb0d9d174580c685e7abc6545e6583669ef19"
+    },
+    {
+      "id": "highway-1449",
+      "track": "village_R01",
+      "kart": 1449,
+      "kind": "cloned-inputs",
+      "tick_ms": 16,
+      "ticks": 5907,
+      "finish_ms": 94512,
+      "laps_ms": [
+        48528,
+        45984
+      ],
+      "gates": 123,
+      "events": 2471,
+      "pulses": 73,
+      "boost_taps": 0,
+      "trace_sha256": "ecab6c4dd9598f9152b65fef567ac7e7963e795463edf38900bdf3c2af506a60",
+      "actions_sha256": "17ba8da649ededbf30a22dd2fda54655236f8c99a7a575b3437ca362e7a7f898",
+      "edges_sha256": "0fcf8601f66e92208985bc5420c454af25f985a7eae7d517c08abc460415fa9f",
+      "scene_sha256": "600e522fdaadf54b7eae01e738c857601ff6b4c39864687ff6e9311ab54593a7"
+    },
+    {
+      "id": "highway-1587",
+      "track": "village_R01",
+      "kart": 1587,
+      "kind": "cloned-inputs",
+      "tick_ms": 16,
+      "ticks": 6273,
+      "finish_ms": 100368,
+      "laps_ms": [
+        50912,
+        49456
+      ],
+      "gates": 123,
+      "events": 2816,
+      "pulses": 37,
+      "boost_taps": 0,
+      "trace_sha256": "f64e332f452f379eb7e60885291ea977bcf6292bbad006f83446e10af25f1463",
+      "actions_sha256": "0b8f52106097ef75c2ee9649ad10276fcbf6ee13dc4ab1fa3c7acb108fdbc2af",
+      "edges_sha256": "e2008daf77ab05aa44fdb4967c41c2e6de37117947b12762dfe2e2d5edb718e9",
+      "scene_sha256": "71391125fda126c0f4a4160772d3223e5c11426daceaab6cd7f48cccda4db0b5"
+    },
+    {
+      "id": "beach-1449",
+      "track": "beach_R04",
+      "kart": 1449,
+      "kind": "cloned-inputs",
+      "tick_ms": 8,
+      "ticks": 4935,
+      "finish_ms": 39480,
+      "laps_ms": [
+        39480
+      ],
+      "gates": 52,
+      "events": 2046,
+      "pulses": 211,
+      "boost_taps": 0,
+      "trace_sha256": "eb3d524abf3925718594e557cd5ec60c69316ed0998c61214f19cb2c0d5fa4cc",
+      "actions_sha256": "9128303b7bceadd48db4549fc087b03310e382f0ed439bc3b9dcc4d965cb3250",
+      "edges_sha256": "f1719a4ecb788939f7ed96bdfa40441bb6237c8f763149bae175077841896aec",
+      "scene_sha256": "1bdae79fa858b47fb52b328c1356118dde7206f3c2ca9260aaab6866c5cf609a"
+    },
+    {
+      "id": "beach-1587",
+      "track": "beach_R04",
+      "kart": 1587,
+      "kind": "cloned-inputs",
+      "tick_ms": 8,
+      "ticks": 5167,
+      "finish_ms": 41336,
+      "laps_ms": [
+        41336
+      ],
+      "gates": 52,
+      "events": 524,
+      "pulses": 78,
+      "boost_taps": 0,
+      "trace_sha256": "c8fff0cad2ee78c428aefc98fa807b382032ac6312324817cdcc99953da8503c",
+      "actions_sha256": "3fc8289cae7d21c790c83ceb1a6aaf706279e8834fce3f57c472e02186fe74d3",
+      "edges_sha256": "71e074d69c1c518a4890554001ee339acc61ef3fa25fe5bd8ead435fd9c1f2d8",
+      "scene_sha256": "82ab160ef61ee15420dc62b02758d78f1a3f642db4a0861ba2d1d6d42d587aa2"
+    },
+    {
+      "id": "wall-1449",
+      "track": "village_R04",
+      "kart": 1449,
+      "kind": "route-search",
+      "tick_ms": 8,
+      "ticks": 11471,
+      "finish_ms": 91768,
+      "laps_ms": [
+        46408,
+        45360
+      ],
+      "gates": 147,
+      "events": 8064,
+      "pulses": 261,
+      "boost_taps": 0,
+      "trace_sha256": "056a6be145f0ed753f5829f8e785bf52803e746bfac67c8f447fda27bdc4109e",
+      "actions_sha256": "c0e7ac0ed58f7e49890234616fa18aefb1b4f1c3baa6da0a2b54689b284da68a",
+      "edges_sha256": "4a797577046e654aeb1eeb739f0b47e82bb2d7c40dff5f8db764e0888e231825",
+      "scene_sha256": "eedc5c69521df41ba44e873d64fac89898096b2fdacf4adf97dad7b0665f8d69"
+    },
+    {
+      "id": "wall-1587",
+      "track": "village_R04",
+      "kart": 1587,
+      "kind": "route-search",
+      "tick_ms": 16,
+      "ticks": 6439,
+      "finish_ms": 103024,
+      "laps_ms": [
+        52528,
+        50496
+      ],
+      "gates": 147,
+      "events": 2305,
+      "pulses": 53,
+      "boost_taps": 0,
+      "trace_sha256": "53cce3d3712a3da38e084dcf090ffc1e3148c276109124c4464f19590b5b15c3",
+      "actions_sha256": "11cbe12c5517e19f2857143b87fea788d3c47ef3991a32e42d9bb8b2d827f248",
+      "edges_sha256": "dbd057ad185cffb235f555ec840ff2a57f5ac28bdf4b6ec739022741b55abc3d",
+      "scene_sha256": "54aee7a49d22219b0a2a1c101315d123d50aa647ff7f8ed316768f0d144366e8"
+    },
+    {
+      "id": "mine-1449",
+      "track": "mine_R05",
+      "kart": 1449,
+      "kind": "mine-search",
+      "tick_ms": 16,
+      "ticks": 11359,
+      "finish_ms": 181744,
+      "laps_ms": [
+        181744
+      ],
+      "gates": 263,
+      "events": 8725,
+      "pulses": 351,
+      "boost_taps": 0,
+      "trace_sha256": "710d67ffa4985d2a72da6bcdf49d0fad17dcd3d70668dfb4efda4e13860058cf",
+      "actions_sha256": "1bca32d1f05b387c0108271a6037cb607bc0cc61e359d06c847d855a122e0b09",
+      "edges_sha256": "f8c4f36350700e71e85aceb4045ba97d1fcba04862d1357a29779aab74f91a88",
+      "scene_sha256": "46d38ddb711b44e1cc5d4bf787a6fa38c786d087a0e3122ef42779193e702d4c"
+    },
+    {
+      "id": "mine-baseline",
+      "track": "mine_R05",
+      "kart": 1449,
+      "kind": "mine-baseline",
+      "tick_ms": 16,
+      "ticks": 11499,
+      "finish_ms": 183984,
+      "laps_ms": [
+        183984
+      ],
+      "gates": 263,
+      "events": 5292,
+      "pulses": 276,
+      "boost_taps": 0,
+      "trace_sha256": "53391ff54c9aa2aee274c4ee52ac127ea56a8aa492d36f26a74fc7faf00f3ca3",
+      "actions_sha256": "26046a206a65506a0b4c1cb9a25a87afdb761f445760fc78ea1d9ed4fc9b2e24",
+      "edges_sha256": "38bd6b6988090d5f7fc2bdc9e7a8e5c4e4833304f68f0f3b0d81a348832a8a94",
+      "scene_sha256": "46d38ddb711b44e1cc5d4bf787a6fa38c786d087a0e3122ef42779193e702d4c"
+    },
+    {
+      "id": "carton-reverse",
+      "track": "village_R01",
+      "kart": 795,
+      "kind": "reverse",
+      "tick_ms": 8,
+      "ticks": 9596,
+      "finish_ms": 76768,
+      "laps_ms": [
+        39240,
+        37528
+      ],
+      "gates": 123,
+      "events": 3404,
+      "pulses": 18,
+      "boost_taps": 0,
+      "trace_sha256": "2a41aa56018114e54a5db4340f409a49ea89fa7b5d58407b13d2158cdcc70ad4",
+      "actions_sha256": "2279ed1cea27020f595b15d09cc83adabde29b250323109504191dde240901a9",
+      "edges_sha256": "cad1eb645cc341922fbab0ac0d6a7ffb74bac677284f4d9ff803cc36808031c9",
+      "scene_sha256": "4f7388807dfbd86099497ee3784435c5431b1804ecca16fe220c6ab59a9a6124"
+    }
+  ],
+  "mine_splits_sha256": "20df93ff8285e5cdd3ca35537014b63a6bbb2cdb4be1078bd70a422ed58d9675"
+}
